@@ -10,6 +10,22 @@ function safe(value, fallback) {
   return String(value).replace(/[<>]/g, "")
 }
 
+function isSafeWebUrl(raw) {
+  var u = String(raw || "").trim()
+  if (!u || /\s/.test(u)) return false
+  var lower = u.toLowerCase()
+  return lower.indexOf("https://") === 0 || lower.indexOf("http://") === 0
+}
+
+function normalizeWebUrl(raw) {
+  var u = String(raw || "").trim()
+  if (!u || /\s/.test(u)) return ""
+  var lower = u.toLowerCase()
+  if (lower.indexOf("https://") === 0 || lower.indexOf("http://") === 0) return u
+  if (/^[A-Za-z0-9._:-]+$/.test(u)) return "https://" + u
+  return ""
+}
+
 function tabLabel(index, cloud) {
   return (cloud ? ["Overview", "Sites", "Issues"] : ["Overview", "Network", "Protect", "Issues"])[index] || "Overview"
 }
@@ -159,14 +175,35 @@ function formatRate(mbps) {
   var val = Number(mbps)
   if (val >= 1000) return (val / 1000).toFixed(1) + "G"
   if (val >= 100) return Math.round(val) + "M"
-  if (val >= 0.1 || val === 0) return val.toFixed(1) + "M"
-  return Math.round(val * 1000) + "K"
+  if (val >= 0.1) return val.toFixed(1) + "M"
+  if (val > 0) return Math.max(1, Math.round(val * 1000)) + "K"
+  return "0.0M"
+}
+
+function computeNiceChartMax(peakRx, peakTx) {
+  var peak = Math.max(Number(peakRx) || 0, Number(peakTx) || 0)
+  if (peak <= 0) return 1.0
+  var target = peak * 1.18
+  var exp = Math.floor(Math.log(target) / Math.LN10)
+  var base = Math.pow(10, exp)
+  var norm = target / base
+  var nice = 10
+  if (norm <= 1.2) nice = 1.2
+  else if (norm <= 1.6) nice = 1.6
+  else if (norm <= 2.0) nice = 2.0
+  else if (norm <= 2.5) nice = 2.5
+  else if (norm <= 3.0) nice = 3.0
+  else if (norm <= 4.0) nice = 4.0
+  else if (norm <= 5.0) nice = 5.0
+  else if (norm <= 6.0) nice = 6.0
+  else if (norm <= 8.0) nice = 8.0
+  return Math.max(0.2, Math.round(nice * base * 1000) / 1000)
 }
 
 function getSiteWanSparkline(site, range) {
-  if (!site) return { rx: [], tx: [], currentRx: 0, currentTx: 0, peakRx: 0, peakTx: 0 }
+  if (!site) return { rx: [], tx: [], timestamps: [], intervalMinutes: 5, currentRx: 0, currentTx: 0, peakRx: 0, peakTx: 0, hasHistory: false }
 
-  // 1. Prioritize real or synthesized 24-hour throughput history
+  // 1. Prioritize real 24-hour throughput history
   var tp24 = getSiteThroughput24h(site)
   if (tp24 && tp24.rx && tp24.rx.length > 0) {
     var r = String(range || "24h").toLowerCase()
@@ -177,11 +214,16 @@ function getSiteWanSparkline(site, range) {
 
     var rx = tp24.rx
     var tx = tp24.tx
+    var ts = tp24.timestamps || []
     if (hours < 24 && rx.length > 2) {
       var targetLen = Math.max(2, Math.round(rx.length * (hours / 24)))
-      rx = rx.slice(Math.max(0, rx.length - targetLen))
+      var startIdx = Math.max(0, rx.length - targetLen)
+      rx = rx.slice(startIdx)
       if (tx.length === tp24.rx.length) {
-        tx = tx.slice(Math.max(0, tx.length - targetLen))
+        tx = tx.slice(startIdx)
+      }
+      if (ts.length === tp24.rx.length) {
+        ts = ts.slice(startIdx)
       }
     }
 
@@ -196,92 +238,89 @@ function getSiteWanSparkline(site, range) {
     return {
       rx: rx,
       tx: tx,
+      timestamps: ts,
+      intervalMinutes: tp24.intervalMinutes || 5,
       currentRx: Math.round(curRx * 100) / 100,
       currentTx: Math.round(curTx * 100) / 100,
-      peakRx: Math.round(pRx * 10) / 10,
-      peakTx: Math.round(pTx * 10) / 10
+      peakRx: Math.round(pRx * 100) / 100,
+      peakTx: Math.round(pTx * 100) / 100,
+      hasHistory: true
     }
   }
 
   var is60s = (range === "60s")
   if (is60s && site.wanHistory60s && site.wanHistory60s.rx && site.wanHistory60s.rx.length > 0) {
-    var rx60 = site.wanHistory60s.rx
-    var tx60 = site.wanHistory60s.tx
+    var rx60 = toJsArray(site.wanHistory60s.rx)
+    var tx60 = toJsArray(site.wanHistory60s.tx)
     return {
       rx: rx60,
       tx: tx60,
+      timestamps: [],
+      intervalMinutes: 1,
       currentRx: rx60[rx60.length - 1] || 0,
       currentTx: tx60[tx60.length - 1] || 0,
       peakRx: Math.max.apply(null, rx60.concat([0])),
-      peakTx: Math.max.apply(null, tx60.concat([0]))
+      peakTx: Math.max.apply(null, tx60.concat([0])),
+      hasHistory: true
     }
   }
 
   if (!is60s && site.wanHistory1h && site.wanHistory1h.rx && site.wanHistory1h.rx.length > 0) {
-    var rx1h = site.wanHistory1h.rx
-    var tx1h = site.wanHistory1h.tx
+    var rx1h = toJsArray(site.wanHistory1h.rx)
+    var tx1h = toJsArray(site.wanHistory1h.tx)
     return {
       rx: rx1h,
       tx: tx1h,
+      timestamps: [],
+      intervalMinutes: 5,
       currentRx: rx1h[rx1h.length - 1] || 0,
       currentTx: tx1h[tx1h.length - 1] || 0,
       peakRx: Math.max.apply(null, rx1h.concat([0])),
-      peakTx: Math.max.apply(null, tx1h.concat([0]))
+      peakTx: Math.max.apply(null, tx1h.concat([0])),
+      hasHistory: true
     }
   }
 
-  var isDown = String(site.status || "") === "down"
-  var count = 24
-  if (isDown) {
-    var flat = []
-    for (var f = 0; f < count; f++) flat.push(0)
-    return { rx: flat.slice(), tx: flat.slice(), currentRx: 0, currentTx: 0, peakRx: 0, peakTx: 0 }
-  }
-
-  var curRx = site.rxRate !== undefined ? Number(site.rxRate) : Math.max(2.5, (site.clientCount || 8) * 1.35)
-  var curTx = site.txRate !== undefined ? Number(site.txRate) : Math.max(0.8, curRx * 0.28)
-  var rx = []
-  var tx = []
-  var seed = (site.name || "Site").split("").reduce(function(acc, c) { return acc + c.charCodeAt(0) }, 0)
-
-  for (var i = 0; i < count; i++) {
-    var phase = (i / count) * Math.PI * 2
-    var jitter = Math.sin(phase + seed) * 0.35 + Math.cos(phase * 1.7 + seed * 2) * 0.15
-    var rVal = Math.max(0.1, curRx * (1.0 + jitter * 0.45))
-    var tVal = Math.max(0.05, curTx * (1.0 + jitter * 0.35))
-    rx.push(Math.round(rVal * 10) / 10)
-    tx.push(Math.round(tVal * 10) / 10)
-  }
-  rx[count - 1] = Math.round(curRx * 10) / 10
-  tx[count - 1] = Math.round(curTx * 10) / 10
-
+  var isDown = String(site.status || "").toLowerCase() === "down"
+  var curRx = isDown ? 0.0 : (site.rxRate !== undefined ? Number(site.rxRate) : 0.0)
+  var curTx = isDown ? 0.0 : (site.txRate !== undefined ? Number(site.txRate) : 0.0)
   return {
-    rx: rx,
-    tx: tx,
-    currentRx: rx[count - 1],
-    currentTx: tx[count - 1],
-    peakRx: Math.max.apply(null, rx),
-    peakTx: Math.max.apply(null, tx)
+    rx: [],
+    tx: [],
+    timestamps: [],
+    intervalMinutes: 5,
+    currentRx: Math.round(curRx * 100) / 100,
+    currentTx: Math.round(curTx * 100) / 100,
+    peakRx: Math.round(curRx * 100) / 100,
+    peakTx: Math.round(curTx * 100) / 100,
+    hasHistory: false
   }
 }
 
 function getSiteThroughput24h(site) {
-  if (!site) return { rx: [], tx: [], currentRx: 0, currentTx: 0, peakRx: 0, peakTx: 0 }
+  if (!site) return { rx: [], tx: [], timestamps: [], intervalMinutes: 5, currentRx: 0, currentTx: 0, peakRx: 0, peakTx: 0, hasHistory: false }
 
   // 1. If explicit 24h history is present on the site object
   var rawRx = site.wanHistory24h ? site.wanHistory24h.rx : null
-  if (rawRx && rawRx.length >= 24) {
+  if (rawRx && rawRx.length >= 2) {
     var rxSrc = toJsArray(rawRx)
     var rawTx = site.wanHistory24h.tx
     var txSrc = (rawTx && rawTx.length === rxSrc.length)
       ? toJsArray(rawTx)
-      : rxSrc.map(function(v) { return Math.round(v * 0.28 * 10) / 10 })
+      : rxSrc.map(function() { return 0.0 })
+    var tsSrc = (site.wanHistory24h.timestamps && site.wanHistory24h.timestamps.length === rxSrc.length)
+      ? toJsArray(site.wanHistory24h.timestamps)
+      : []
 
     var rxHist = rxSrc
     var txHist = txSrc
-    if (rxSrc.length < 288) {
+    var tsHist = tsSrc
+    var intervalMins = Number(site.wanHistory24h.intervalMinutes) || (rxSrc.length > 48 ? 5 : 60)
+
+    if (rxSrc.length >= 24 && rxSrc.length < 288 && intervalMins >= 60) {
       rxHist = []
       txHist = []
+      tsHist = []
       var srcLen = rxSrc.length
       for (var k = 0; k < 288; k++) {
         var xPos = (k / 287.0) * (srcLen - 1)
@@ -291,11 +330,12 @@ function getSiteThroughput24h(site) {
         var mu = (1.0 - Math.cos(frac * Math.PI)) / 2.0
         var rInterp = rxSrc[i0] * (1.0 - mu) + rxSrc[i1] * mu
         var tInterp = txSrc[i0] * (1.0 - mu) + txSrc[i1] * mu
-        rxHist.push(Math.round(rInterp * 10) / 10)
-        txHist.push(Math.round(tInterp * 10) / 10)
+        rxHist.push(Math.round(rInterp * 100) / 100)
+        txHist.push(Math.round(tInterp * 100) / 100)
       }
       rxHist[287] = rxSrc[rxSrc.length - 1]
       txHist[287] = txSrc[txSrc.length - 1]
+      intervalMins = 5
     }
     var curRxHist = site.rxRate !== undefined ? Number(site.rxRate) : (rxHist.length > 0 ? rxHist[rxHist.length - 1] : 0.0)
     var curTxHist = site.txRate !== undefined ? Number(site.txRate) : (txHist.length > 0 ? txHist[txHist.length - 1] : 0.0)
@@ -308,131 +348,68 @@ function getSiteThroughput24h(site) {
     return {
       rx: rxHist,
       tx: txHist,
+      timestamps: tsHist,
+      intervalMinutes: intervalMins,
       currentRx: Math.round(curRxHist * 100) / 100,
       currentTx: Math.round(curTxHist * 100) / 100,
-      peakRx: Math.round(pRx * 10) / 10,
-      peakTx: Math.round(pTx * 10) / 10
+      peakRx: Math.round(pRx * 100) / 100,
+      peakTx: Math.round(pTx * 100) / 100,
+      hasHistory: true
     }
   }
 
+  // No fabricated sine-wave fallback for live sites without history
   var isDown = String(site.status || "").toLowerCase() === "down"
-  var name = String(site.name || "").toLowerCase()
-  var clients = Number(site.clientCount) || 8
-  var curRx = site.rxRate !== undefined ? Number(site.rxRate) : (isDown ? 0.0 : Math.max(2.5, clients * 1.35))
-  var curTx = site.txRate !== undefined ? Number(site.txRate) : (isDown ? 0.0 : Math.max(0.8, curRx * 0.28))
-  var count = 288 // 24 hours at 5-minute intervals
-
-  // Seed based on site name and id for unique deterministic profiles
-  var seedStr = (site.id || "") + ":" + (site.name || "Site")
-  var seed = 0
-  for (var s = 0; s < seedStr.length; s++) {
-    seed = (seed * 31 + seedStr.charCodeAt(s)) % 10007
-  }
-
-  // If site is down: show outage event (active earlier, drop to 0 for recent 4 hours / 48 intervals)
-  if (isDown) {
-    var downRx = []
-    var downTx = []
-    var preDownBase = Math.max(18.0, clients * 1.25)
-    for (var d = 0; d < count; d++) {
-      if (d >= count - 48) {
-        // Last 4 hours: flatline outage
-        downRx.push(0.0)
-        downTx.push(0.0)
-      } else if (d >= count - 54) {
-        // Drop-off point
-        var dropDecay = (count - 48 - d) / 6.0
-        downRx.push(Math.round((preDownBase * 0.35 * dropDecay) * 10) / 10)
-        downTx.push(Math.round((preDownBase * 0.12 * dropDecay) * 10) / 10)
-      } else {
-        var hPhase = (d / count) * Math.PI * 2
-        var jitt = Math.sin(hPhase * 1.5 + seed) * 0.22 + Math.cos(hPhase * 3.1 + seed) * 0.08
-        var dRx = Math.max(3.0, preDownBase * (0.85 + jitt))
-        var dTx = Math.max(1.0, dRx * 0.40)
-        downRx.push(Math.round(dRx * 10) / 10)
-        downTx.push(Math.round(dTx * 10) / 10)
-      }
-    }
-    return {
-      rx: downRx,
-      tx: downTx,
-      currentRx: 0.0,
-      currentTx: 0.0,
-      peakRx: Math.max.apply(null, downRx),
-      peakTx: Math.max.apply(null, downTx)
-    }
-  }
-
-  // Archetypes: Residential vs Commercial/Office vs Industrial/Depot
-  var isResidential = /home|house|villa|apt|residen|cottage|flat/.test(name)
-  var isCommercial = /office|hq|corp|branch|store|shop|studio|work|firm/.test(name)
-  var isIndustrial = /ware|depot|plant|logistics|distrib|factory/.test(name)
-
-  var rx = []
-  var tx = []
-  var baseRate = Math.max(1.0, curRx)
-
-  for (var i = 0; i < count; i++) {
-    var h = i / 12.0 // hour of the day (0.0 to 24.0)
-    var curveFactor = 1.0
-
-    if (isCommercial) {
-      // 9-to-5 workday double peak (hours 8 to 17), low nights
-      var workPeak = Math.sin((h / 24.0) * Math.PI)
-      curveFactor = 0.20 + 0.95 * Math.pow(Math.max(0, workPeak), 1.8)
-      if (h >= 8 && h <= 17) curveFactor += 0.15 * Math.sin((h - 8) * 0.65)
-    } else if (isResidential) {
-      // Home: daytime lull, strong evening peak (hours 17-22), low late night
-      var evening = Math.exp(-Math.pow(h - 19.5, 2) / 12) * 0.85
-      var morning = Math.exp(-Math.pow(h - 7, 2) / 6) * 0.25
-      var night = Math.exp(-Math.pow(h - 3, 2) / 8) * 0.45
-      curveFactor = Math.max(0.12, 0.32 + evening + morning - night)
-    } else if (isIndustrial) {
-      // Shift work, steady background telemetry
-      var shift = Math.sin((h / 24.0) * Math.PI * 1.5 + (seed % 3)) * 0.35
-      curveFactor = 0.65 + shift
-    } else {
-      // General site with seed-based phase variation
-      var sitePhase = ((seed % 12) / 12.0) * Math.PI * 2
-      curveFactor = 0.50 + 0.38 * Math.sin((h / 24.0) * Math.PI * 2 + sitePhase) + 0.12 * Math.cos((h / 12.0) * Math.PI * 2)
-    }
-
-    // Deterministic subtle jitter unique to each 5-minute interval
-    var jitterVal = Math.sin(i * 0.29 + seed) * 0.08 + Math.cos(i * 0.53 + seed * 2) * 0.05
-    var rSample = Math.max(0.2, (baseRate * (curveFactor + jitterVal)))
-    var upRatio = isCommercial ? 0.30 : (isResidential ? 0.22 : 0.27)
-    var tSample = Math.max(0.1, rSample * upRatio * (1.0 + Math.sin(i * 0.17 + seed) * 0.08))
-
-    rx.push(Math.round(rSample * 10) / 10)
-    tx.push(Math.round(tSample * 10) / 10)
-  }
-
-  // Anchor final sample ("Now") to the live current rate
-  rx[count - 1] = Math.round(curRx * 10) / 10
-  tx[count - 1] = Math.round(curTx * 10) / 10
-
+  var curRx = isDown ? 0.0 : (site.rxRate !== undefined ? Number(site.rxRate) : 0.0)
+  var curTx = isDown ? 0.0 : (site.txRate !== undefined ? Number(site.txRate) : 0.0)
   return {
-    rx: rx,
-    tx: tx,
-    currentRx: rx[count - 1],
-    currentTx: tx[count - 1],
-    peakRx: Math.max.apply(null, rx),
-    peakTx: Math.max.apply(null, tx)
+    rx: [],
+    tx: [],
+    timestamps: [],
+    intervalMinutes: 5,
+    currentRx: Math.round(curRx * 100) / 100,
+    currentTx: Math.round(curTx * 100) / 100,
+    peakRx: Math.round(curRx * 100) / 100,
+    peakTx: Math.round(curTx * 100) / 100,
+    hasHistory: false
   }
 }
 
 function getFleetThroughput24h(fleetData) {
   var sites = (fleetData && fleetData.sites) ? fleetData.sites : []
   if (sites.length === 0) {
-    return { rx: [], tx: [], currentRx: 0, currentTx: 0, peakRx: 0, peakTx: 0 }
+    return { rx: [], tx: [], timestamps: [], intervalMinutes: 5, currentRx: 0, currentTx: 0, peakRx: 0, peakTx: 0, hasHistory: false }
   }
-  var maxLen = 288 // 24 hours at 5-minute intervals
+  var maxLen = 0
   var profiles = []
+  var refTimestamps = []
+  var refInterval = 5
   for (var s = 0; s < sites.length; s++) {
     var prof = getSiteThroughput24h(sites[s])
-    profiles.push(prof)
-    if (prof && prof.rx && prof.rx.length > maxLen) {
-      maxLen = prof.rx.length
+    if (prof && prof.rx && prof.rx.length > 0) {
+      profiles.push(prof)
+      if (prof.rx.length > maxLen) {
+        maxLen = prof.rx.length
+        refInterval = prof.intervalMinutes || 5
+      }
+      if (prof.timestamps && prof.timestamps.length > refTimestamps.length) {
+        refTimestamps = prof.timestamps
+      }
+    }
+  }
+  var curRx = sites.reduce(function(acc, s) { return acc + (Number(s.rxRate) || 0) }, 0)
+  var curTx = sites.reduce(function(acc, s) { return acc + (Number(s.txRate) || 0) }, 0)
+  if (maxLen === 0) {
+    return {
+      rx: [],
+      tx: [],
+      timestamps: [],
+      intervalMinutes: 5,
+      currentRx: Math.round(curRx * 100) / 100,
+      currentTx: Math.round(curTx * 100) / 100,
+      peakRx: Math.round(curRx * 100) / 100,
+      peakTx: Math.round(curTx * 100) / 100,
+      hasHistory: false
     }
   }
   var totalRx = []
@@ -442,15 +419,17 @@ function getFleetThroughput24h(fleetData) {
     totalTx.push(0)
   }
   for (var p = 0; p < profiles.length; p++) {
-    var pRx = (profiles[p] && profiles[p].rx) ? profiles[p].rx : []
-    var pTx = (profiles[p] && profiles[p].tx) ? profiles[p].tx : []
-    for (var i = 0; i < maxLen; i++) {
-      if (pRx[i] !== undefined) totalRx[i] = Math.round((totalRx[i] + pRx[i]) * 10) / 10
-      if (pTx[i] !== undefined) totalTx[i] = Math.round((totalTx[i] + pTx[i]) * 10) / 10
+    var pRx = profiles[p].rx || []
+    var pTx = profiles[p].tx || []
+    var offset = maxLen - pRx.length
+    for (var i = 0; i < pRx.length; i++) {
+      var dst = offset + i
+      totalRx[dst] = Math.round((totalRx[dst] + pRx[i]) * 100) / 100
+      if (pTx[i] !== undefined) {
+        totalTx[dst] = Math.round((totalTx[dst] + pTx[i]) * 100) / 100
+      }
     }
   }
-  var curRx = sites.reduce(function(acc, s) { return acc + (s.rxRate || 0) }, 0)
-  var curTx = sites.reduce(function(acc, s) { return acc + (s.txRate || 0) }, 0)
   if (curRx === 0 && totalRx.length > 0) curRx = totalRx[totalRx.length - 1]
   if (curTx === 0 && totalTx.length > 0) curTx = totalTx[totalTx.length - 1]
   var peakRx = 0
@@ -462,10 +441,13 @@ function getFleetThroughput24h(fleetData) {
   return {
     rx: totalRx,
     tx: totalTx,
+    timestamps: refTimestamps.length === maxLen ? refTimestamps : [],
+    intervalMinutes: refInterval,
     currentRx: Math.round(curRx * 100) / 100,
     currentTx: Math.round(curTx * 100) / 100,
-    peakRx: peakRx,
-    peakTx: peakTx
+    peakRx: Math.round(peakRx * 100) / 100,
+    peakTx: Math.round(peakTx * 100) / 100,
+    hasHistory: true
   }
 }
 

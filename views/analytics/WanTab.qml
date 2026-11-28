@@ -351,8 +351,19 @@ ColumnLayout {
 
                         Text {
                           textFormat: Text.PlainText;
-                          text: (modelData.uptime || (modelData.plugged ? "100% Uptime" : "Down")) + (modelData.plugged ? " · 0% Loss" : "")
-                          color: modelData.plugged ? root.healthy : root.dim
+                          text: {
+                            var base = modelData.uptime || (modelData.plugged ? "100% Uptime" : "Down")
+                            if (!modelData.plugged) return base
+                            var extra = ""
+                            if (modelData.packetLossPct !== undefined && modelData.packetLossPct !== null) {
+                              extra += " · " + Number(modelData.packetLossPct).toFixed(modelData.packetLossPct > 0 ? 1 : 0) + "% Loss"
+                            }
+                            if (modelData.latencyMs !== undefined && modelData.latencyMs > 0) {
+                              extra += " · " + Number(modelData.latencyMs).toFixed(1) + " ms"
+                            }
+                            return base + extra
+                          }
+                          color: modelData.plugged ? ((modelData.packetLossPct && modelData.packetLossPct > 1) ? root.backup : root.healthy) : root.dim
                           font.family: root.fontFamily
                           font.pixelSize: Style.font.caption - 2
                           font.bold: true
@@ -451,8 +462,12 @@ ColumnLayout {
                 visible: !root.fleetData || !root.fleetData.outages || root.fleetData.outages.length === 0
 
                 RowLayout {
-                  anchors.centerIn: parent
+                  anchors.fill: parent
+                  anchors.leftMargin: Style.space(12)
+                  anchors.rightMargin: Style.space(12)
                   spacing: 8
+
+                  Item { Layout.fillWidth: true }
 
                   Text {
                     textFormat: Text.PlainText;
@@ -469,7 +484,11 @@ ColumnLayout {
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.caption - 1
                     font.bold: true
+                    elide: Text.ElideRight
+                    Layout.maximumWidth: parent.width - Style.space(36)
                   }
+
+                  Item { Layout.fillWidth: true }
                 }
               }
 

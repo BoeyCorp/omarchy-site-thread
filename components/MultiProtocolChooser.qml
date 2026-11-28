@@ -178,6 +178,7 @@ BorderSurface {
       root.feedbackNotice = "Started ping to " + ip
       feedbackTimer.restart()
     } else if (proto.id === "web") {
+      if (!/^[A-Za-z0-9._:-]+$/.test(ip)) return
       var webUrl = "https://" + ip
       Quickshell.execDetached(["xdg-open", webUrl])
       root.openWeb(webUrl)
@@ -197,7 +198,9 @@ BorderSurface {
       else if (cObj && cObj.directConnectDomain) target = "https://" + cObj.directConnectDomain
       else if (root.device && root.device.hostId) target = "https://unifi.ui.com/consoles/" + root.device.hostId
       else target = "https://unifi.ui.com"
-      Quickshell.execDetached(["xdg-open", target])
+      if (Model.isSafeWebUrl(target)) {
+        Quickshell.execDetached(["xdg-open", target])
+      }
       if (cObj) root.openDirectConnect(cObj)
       root.actionTriggered("unifi_os", proto.name, target)
       root.feedbackNotice = "Connected to UniFi OS"
@@ -383,6 +386,7 @@ BorderSurface {
               font.family: root.fontFamily
               font.pixelSize: 8
               elide: Text.ElideRight
+              Layout.fillWidth: true
             }
           }
 

@@ -45,6 +45,16 @@ ColumnLayout {
         spacing: Style.space(8)
 
         readonly property var rawConsoles: root.fleetConsoles || []
+        function indexInRawConsoles(consoleObj) {
+          if (!consoleObj) return 0
+          for (var i = 0; i < rawConsoles.length; i++) {
+            var c = rawConsoles[i]
+            if (c === consoleObj || (c.hostId && consoleObj.hostId && c.hostId === consoleObj.hostId)) {
+              return i
+            }
+          }
+          return 0
+        }
         readonly property var filteredConsoles: {
           var list = []
           for (var i = 0; i < rawConsoles.length; i++) {
@@ -97,10 +107,10 @@ ColumnLayout {
                   textFormat: Text.PlainText;
                   text: {
                     var online = 0
-                    for (var i = 0; i < tab4View.rawConsoles.length; i++) {
-                      if (tab4View.rawConsoles[i].isOnline) online++
+                    for (var i = 0; i < root.rawConsoles.length; i++) {
+                      if (root.rawConsoles[i].isOnline) online++
                     }
-                    return online + " / " + tab4View.rawConsoles.length + " Online"
+                    return online + " / " + root.rawConsoles.length + " Online"
                   }
                   color: root.foreground
                   font.family: root.fontFamily
@@ -147,8 +157,8 @@ ColumnLayout {
                   textFormat: Text.PlainText;
                   text: {
                     var totalApps = 0
-                    for (var i = 0; i < tab4View.rawConsoles.length; i++) {
-                      totalApps += (tab4View.rawConsoles[i].activeAppCount || 0)
+                    for (var i = 0; i < root.rawConsoles.length; i++) {
+                      totalApps += (root.rawConsoles[i].activeAppCount || 0)
                     }
                     return totalApps + " Running"
                   }
@@ -241,8 +251,8 @@ ColumnLayout {
                   textFormat: Text.PlainText;
                   text: {
                     var count = 0
-                    for (var i = 0; i < tab4View.rawConsoles.length; i++) {
-                      if (tab4View.rawConsoles[i].directConnectDomain) count++
+                    for (var i = 0; i < root.rawConsoles.length; i++) {
+                      if (root.rawConsoles[i].directConnectDomain) count++
                     }
                     return count + " Domains Active"
                   }
@@ -341,7 +351,7 @@ ColumnLayout {
 
               Text {
                 textFormat: Text.PlainText;
-                text: "GATEWAY CONSOLES (" + tab4View.filteredConsoles.length + ")"
+                text: "GATEWAY CONSOLES (" + root.filteredConsoles.length + ")"
                 color: root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption - 1
@@ -362,7 +372,7 @@ ColumnLayout {
                   spacing: Style.space(4)
 
                   Rectangle {
-                    visible: tab4View.filteredConsoles.length === 0
+                    visible: root.filteredConsoles.length === 0
                     width: consolesCol.width
                     implicitHeight: Style.space(56)
                     radius: 5
@@ -399,27 +409,28 @@ ColumnLayout {
                   }
 
                   Repeater {
-                    model: tab4View.filteredConsoles
+                    model: root.filteredConsoles
                     delegate: Rectangle {
                       id: consoleCard
                       required property var modelData
                       required property int index
+                      readonly property bool isCurrent: Boolean(root.currentConsole && ((modelData.hostId && root.currentConsole.hostId === modelData.hostId) || modelData === root.currentConsole))
 
                       width: consolesCol.width
                       implicitHeight: cInner.implicitHeight + Style.space(12)
                       radius: 5
-                      color: (root.selectedConsoleIndex === index)
+                      color: consoleCard.isCurrent
                         ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.16)
                         : (cMouse.containsMouse ? root.cardHover : root.track)
                       border.width: 1
-                      border.color: (root.selectedConsoleIndex === index) ? root.accent : root.outline
+                      border.color: consoleCard.isCurrent ? root.accent : root.outline
 
                       MouseArea {
                         id: cMouse
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: { root.selectedConsoleIndex = consoleCard.index }
+                        onClicked: { root.selectedConsoleIndex = root.indexInRawConsoles(consoleCard.modelData) }
                       }
 
                       ColumnLayout {
@@ -573,6 +584,7 @@ ColumnLayout {
                       spacing: 2
 
                       RowLayout {
+                        Layout.fillWidth: true
                         spacing: Style.space(6)
 
                         Text {
@@ -582,6 +594,9 @@ ColumnLayout {
                           font.family: root.fontFamily
                           font.pixelSize: Style.font.body
                           font.bold: true
+                          elide: Text.ElideRight
+                          Layout.fillWidth: true
+                          Layout.minimumWidth: 0
                         }
 
                         Rectangle {
@@ -606,14 +621,17 @@ ColumnLayout {
                       }
 
                       RowLayout {
-                        spacing: Style.space(12)
+                        Layout.fillWidth: true
+                        spacing: Style.space(10)
 
                         Text {
                           textFormat: Text.PlainText;
-                          text: "Firmware: " + (root.currentConsole ? ("UniFi OS " + (root.currentConsole.firmwareVersion || "v5.1.x")) : "—")
+                          text: "Firmware: " + (root.currentConsole ? ("UniFi OS " + (root.currentConsole.firmwareVersion || "—")) : "—")
                           color: root.dim
                           font.family: root.fontFamily
                           font.pixelSize: Style.font.caption - 1
+                          elide: Text.ElideRight
+                          Layout.fillWidth: true
                         }
 
                         Text {
@@ -622,6 +640,7 @@ ColumnLayout {
                           color: root.dim
                           font.family: root.fontFamily
                           font.pixelSize: Style.font.caption - 1
+                          elide: Text.ElideRight
                         }
 
                         Text {
@@ -630,6 +649,7 @@ ColumnLayout {
                           color: root.dim
                           font.family: root.fontFamily
                           font.pixelSize: Style.font.caption - 1
+                          elide: Text.ElideRight
                         }
                       }
                     }
@@ -638,14 +658,16 @@ ColumnLayout {
 
                 // Direct Connect Control Banner
                 Rectangle {
+                  visible: root.currentConsole !== null
                   Layout.fillWidth: true
                   radius: 6
                   color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.07)
                   border.width: 1
                   border.color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.35)
-                  Layout.preferredHeight: Style.space(78)
+                  Layout.preferredHeight: directCol.implicitHeight + Style.space(16)
 
                   ColumnLayout {
+                    id: directCol
                     anchors.fill: parent
                     anchors.margins: Style.space(8)
                     spacing: Style.space(6)
@@ -680,8 +702,6 @@ ColumnLayout {
                         }
                       }
 
-                      Item { Layout.fillWidth: true }
-
                       Text {
                         textFormat: Text.PlainText;
                         text: root.currentConsole ? (root.currentConsole.directConnectDomain || "None") : "—"
@@ -689,22 +709,27 @@ ColumnLayout {
                         font.family: "Monospace"
                         font.pixelSize: Style.font.caption - 1
                         font.bold: true
+                        elide: Text.ElideMiddle
+                        horizontalAlignment: Text.AlignRight
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                       }
                     }
 
-                    // Action Buttons Row
-                    RowLayout {
+                    // Action Buttons Row (fluid so 860px minimum width never clips)
+                    Flow {
                       Layout.fillWidth: true
                       spacing: Style.space(6)
 
                       // Button 1: Launch Direct Connect
                       Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Style.space(26)
+                        width: Math.max(Style.space(155), launchDirectRow.implicitWidth + Style.space(18))
+                        height: Style.space(26)
                         radius: 4
                         color: launchDirectMouse.containsMouse ? Qt.darker(root.accent, 1.15) : root.accent
 
                         RowLayout {
+                          id: launchDirectRow
                           anchors.centerIn: parent
                           spacing: 4
                           Text { textFormat: Text.PlainText; text: "⚡"; color: root.accentForeground; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 1 }
@@ -726,14 +751,15 @@ ColumnLayout {
 
                       // Button 2: Copy Direct URL
                       Rectangle {
-                        Layout.preferredWidth: Style.space(120)
-                        Layout.preferredHeight: Style.space(26)
+                        width: copyDirectRow.implicitWidth + Style.space(16)
+                        height: Style.space(26)
                         radius: 4
                         color: copyDirectMouse.containsMouse ? root.cardHover : root.track
                         border.width: 1
                         border.color: root.outline
 
                         RowLayout {
+                          id: copyDirectRow
                           anchors.centerIn: parent
                           spacing: 4
                           Text { textFormat: Text.PlainText; text: "📋"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 2 }
@@ -755,14 +781,15 @@ ColumnLayout {
 
                       // Button 3: Local IP Launch
                       Rectangle {
-                        Layout.preferredWidth: Style.space(110)
-                        Layout.preferredHeight: Style.space(26)
+                        width: localLaunchRow.implicitWidth + Style.space(16)
+                        height: Style.space(26)
                         radius: 4
                         color: localLaunchMouse.containsMouse ? root.cardHover : root.track
                         border.width: 1
                         border.color: root.outline
 
                         RowLayout {
+                          id: localLaunchRow
                           anchors.centerIn: parent
                           spacing: 4
                           Text { textFormat: Text.PlainText; text: ""; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 2 }
@@ -784,14 +811,15 @@ ColumnLayout {
 
                       // Button 4: Cloud Site Manager
                       Rectangle {
-                        Layout.preferredWidth: Style.space(110)
-                        Layout.preferredHeight: Style.space(26)
+                        width: cloudLaunchRow.implicitWidth + Style.space(16)
+                        height: Style.space(26)
                         radius: 4
                         color: cloudLaunchMouse.containsMouse ? root.cardHover : root.track
                         border.width: 1
                         border.color: root.outline
 
                         RowLayout {
+                          id: cloudLaunchRow
                           anchors.centerIn: parent
                           spacing: 4
                           Text { textFormat: Text.PlainText; text: "☁"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 2 }

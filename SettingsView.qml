@@ -39,13 +39,19 @@ ColumnLayout {
     id: diagAgeTimer
     interval: 1000
     repeat: true
-    running: true
+    running: root.visible
     onTriggered: {
       if (root.diagnostics && root.diagnostics.timestamp) {
         root.diagAgeSec = Math.max(0, Math.floor(Date.now() / 1000) - root.diagnostics.timestamp)
       } else {
         root.diagAgeSec = 0
       }
+    }
+  }
+
+  onVisibleChanged: {
+    if (visible && root.diagnostics && root.diagnostics.timestamp) {
+      root.diagAgeSec = Math.max(0, Math.floor(Date.now() / 1000) - root.diagnostics.timestamp)
     }
   }
 
@@ -94,7 +100,8 @@ ColumnLayout {
           font.pixelSize: Style.font.caption - 2
         }
 
-        RowLayout {
+        Flow {
+          Layout.fillWidth: true
           spacing: Style.space(6)
 
           Repeater {
@@ -334,7 +341,8 @@ ColumnLayout {
           font.pixelSize: Style.font.caption - 2
         }
 
-        RowLayout {
+        Flow {
+          Layout.fillWidth: true
           spacing: Style.space(6)
 
           Repeater {
@@ -399,7 +407,8 @@ ColumnLayout {
           font.pixelSize: Style.font.caption - 2
         }
 
-        RowLayout {
+        Flow {
+          Layout.fillWidth: true
           spacing: Style.space(6)
 
           Repeater {

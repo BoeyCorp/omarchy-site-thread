@@ -168,7 +168,12 @@ Panel {
     if (root.badgeMode === "clients") {
       return String(root.data && root.data.network && root.data.network.clientCount ? root.data.network.clientCount : "")
     } else if (root.badgeMode === "sites") {
-      return (root.data && root.data.sites) ? (root.data.sites.length + "/" + root.data.sites.length) : ""
+      if (!root.data || !root.data.sites || root.data.sites.length === 0) return ""
+      var opCount = 0
+      for (var i = 0; i < root.data.sites.length; i++) {
+        if (root.data.sites[i] && root.data.sites[i].status !== "down") opCount++
+      }
+      return opCount + "/" + root.data.sites.length
     } else if (root.badgeMode === "updates") {
       return String(root.data && root.data.network && root.data.network.updateCount ? root.data.network.updateCount : "")
     }
@@ -228,17 +233,19 @@ Panel {
   }
 
   function launchSsh(host, user) {
-    var u = user || "root"
-    var h = host || ""
-    if (!h) return
+    var u = String(user || "root").trim()
+    var h = String(host || "").trim()
+    if (!h || !/^[A-Za-z0-9._:-]+$/.test(h) || h.indexOf("-") === 0) return
+    if (u && !/^[A-Za-z0-9._-]+$/.test(u)) u = "root"
     var target = u ? (u + "@" + h) : h
-    var termArgs = getTerminalArgs(["ssh", target])
+    var termArgs = getTerminalArgs(["ssh", "--", target])
     Quickshell.execDetached(termArgs)
   }
 
   function launchPing(host) {
-    if (!host) return
-    var termArgs = getTerminalArgs(["ping", host])
+    var h = String(host || "").trim()
+    if (!h || !/^[A-Za-z0-9._:-]+$/.test(h) || h.indexOf("-") === 0) return
+    var termArgs = getTerminalArgs(["ping", "--", h])
     Quickshell.execDetached(termArgs)
   }
 
@@ -627,7 +634,10 @@ Panel {
 
   function openConsole() {
     if (!connected) return
-    Quickshell.execDetached(["xdg-open", String(data.baseUrl || ("https://" + String(data.host || "")))])
+    var target = Model.normalizeWebUrl(data.baseUrl || data.host || "")
+    if (Model.isSafeWebUrl(target)) {
+      Quickshell.execDetached(["xdg-open", target])
+    }
   }
 
   function openAccount() {
@@ -636,6 +646,7 @@ Panel {
 
   onOpenedChanged: {
     if (opened) {
+      root.refreshAgeSec = Math.max(0, Math.floor((Date.now() - root.lastRefreshMs) / 1000))
       if (inSite) loadSite()
       else refresh()
     }
@@ -953,7 +964,7 @@ Panel {
 
   Timer {
     interval: 1000
-    running: true
+    running: root.opened
     repeat: true
     onTriggered: root.refreshAgeSec = Math.max(0, Math.floor((Date.now() - root.lastRefreshMs) / 1000))
   }
@@ -992,11 +1003,21 @@ Panel {
     }
   }
 
-  // Multi-Dot Site Status Row on Bar
+  // Multi-Dot Site Status Row on Bar (capped to 6 dots + overflow count for large fleets)
   Row {
     id: multiDotRow
     parent: root
-    visible: Boolean(root.enableMultiDot && root.data && root.data.sites && root.data.sites.length > 0)
+    readonly property var barSites: {
+      var list = (root.data && root.data.sites) ? root.data.sites.slice() : []
+      list.sort(function(a, b) {
+        var wa = a && a.status === "down" ? 0 : (a && a.status === "backup" ? 1 : 2)
+        var wb = b && b.status === "down" ? 0 : (b && b.status === "backup" ? 1 : 2)
+        return wa - wb
+      })
+      return list
+    }
+    readonly property int maxVisibleDots: 6
+    visible: Boolean(root.enableMultiDot && barSites.length > 0)
     x: button.x + button.width - Style.space(2)
     y: Math.max(0, (root.height - height) / 2)
     height: Style.space(14)
@@ -1004,7 +1025,7 @@ Panel {
     anchors.verticalCenter: parent ? parent.verticalCenter : undefined
 
     Repeater {
-      model: root.data && root.data.sites ? root.data.sites : []
+      model: multiDotRow.barSites.slice(0, multiDotRow.maxVisibleDots)
       delegate: Item {
         required property var modelData
         width: Style.space(6)
@@ -1022,11 +1043,22 @@ Panel {
           SequentialAnimation on opacity {
             running: modelData.status === "down" || modelData.status === "backup"
             loops: Animation.Infinite
-            NumberAnimation { from: 0.35; to: 1.0; duration: 600; easing.type: Easing.InOutQuad }
-            NumberAnimation { from: 1.0; to: 0.35; duration: 600; easing.type: Easing.InOutQuad }
+            NumberAnimation { from: 0.35; to: 1.0; duration: Style.duration(600); easing.type: Easing.InOutQuad }
+            NumberAnimation { from: 1.0; to: 0.35; duration: Style.duration(600); easing.type: Easing.InOutQuad }
           }
         }
       }
+    }
+
+    Text {
+      textFormat: Text.PlainText
+      visible: multiDotRow.barSites.length > multiDotRow.maxVisibleDots
+      text: "+" + (multiDotRow.barSites.length - multiDotRow.maxVisibleDots)
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption - 2
+      font.bold: true
+      anchors.verticalCenter: parent.verticalCenter
     }
   }
 
@@ -1310,7 +1342,7 @@ Panel {
                         loops: Animation.Infinite
                         from: 0
                         to: 360
-                        duration: 800
+                        duration: Style.duration(800)
                       }
                     }
 
@@ -1342,7 +1374,7 @@ Panel {
                         loops: Animation.Infinite
                         from: 0
                         to: 360
-                        duration: 800
+                        duration: Style.duration(800)
                       }
                     }
 
@@ -1490,7 +1522,7 @@ Panel {
                       loops: Animation.Infinite
                       from: 0
                       to: 360
-                      duration: 800
+                      duration: Style.duration(800)
                     }
                   }
 
@@ -1567,7 +1599,7 @@ Panel {
                   loops: Animation.Infinite
                   from: -glowPill.width
                   to: refreshProgressBar.width
-                  duration: 800
+                  duration: Style.duration(800)
                   easing.type: Easing.InOutQuad
                 }
               }
@@ -1963,7 +1995,7 @@ Panel {
                   readonly property bool isSelected: root.activeTab === modelData.id
                   color: isSelected ? root.accent : (tabMouse.containsMouse ? root.cardHover : "transparent")
 
-                  Behavior on color { ColorAnimation { duration: 120 } }
+                  Behavior on color { ColorAnimation { duration: Style.duration(120) } }
 
                   RowLayout {
                     anchors.centerIn: parent
@@ -2092,7 +2124,7 @@ Panel {
             fontFamily: root.fontFamily
 
             onIssueFilterChanged: { if (issuesView.issueFilter !== undefined) root.issueFilter = issuesView.issueFilter }
-            onClearHistoryRequested: root.clearHistory()
+            onClearHistoryRequested: root.clearResolvedIssues()
           }
 
           // TAB 3: PROTECT CAMERAS
@@ -2113,7 +2145,7 @@ Panel {
             urgent: root.urgent
             fontFamily: root.fontFamily
 
-            onSelectCameraRequested: function(camId, camName) { root.selectCamera(camId, camName) }
+            onSelectCameraRequested: function(camera) { root.selectCamera(camera) }
             onCleanupPriorSnapshotRequested: root.cleanupPriorSnapshot()
           }
 
@@ -2410,7 +2442,10 @@ Panel {
               onSshRequested: function(ip, user) { root.launchSsh(ip, user) }
               onPingRequested: function(ip) { root.launchPing(ip) }
               onWebRequested: function(ip) {
-                if (ip) Quickshell.execDetached(["xdg-open", "https://" + ip])
+                var target = Model.normalizeWebUrl(ip)
+                if (Model.isSafeWebUrl(target)) {
+                  Quickshell.execDetached(["xdg-open", target])
+                }
               }
             }
           }
@@ -2462,13 +2497,16 @@ Panel {
               }
             }
             Flow {
+              id: siteCamerasFlow
+              readonly property var camList: (root.siteData.protect && root.siteData.protect.cameras) ? root.siteData.protect.cameras : []
+              readonly property int cols: Math.max(1, Math.min(4, Math.min(Math.max(1, camList.length), Math.floor(content.width / Style.space(120)))))
               width: parent.width
               spacing: Style.space(6)
               Repeater {
-                model: root.siteData.protect && root.siteData.protect.cameras ? root.siteData.protect.cameras : []
+                model: siteCamerasFlow.camList
                 Rectangle {
                   required property var modelData
-                  width: Math.floor((content.width - Style.space(18)) / 4)
+                  width: Math.floor((content.width - Style.space(6) * (siteCamerasFlow.cols - 1)) / siteCamerasFlow.cols)
                   height: Style.space(52)
                   radius: Style.cornerRadius
                   color: String(modelData.id) === root.selectedCameraId ? Style.selectedFillFor(root.foreground, root.accent) : Style.normalFillFor(root.foreground, root.accent)

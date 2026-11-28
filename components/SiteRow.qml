@@ -15,6 +15,9 @@ BorderSurface {
   property var siteConsole: null
   property bool isChooserOpen: false
   property string timeRange: "24 hours"
+  property bool showSparklineByDefault: true
+  property bool sparklineExpanded: showSparklineByDefault
+  onShowSparklineByDefaultChanged: sparklineExpanded = showSparklineByDefault
 
   property color foreground: (Color.foreground || "#D8DEE9")
   property color dim: (Color.dim || Qt.darker(foreground, 1.35))
@@ -33,6 +36,7 @@ BorderSurface {
   signal launchSshRequested(string ip, string user)
   signal launchPingRequested(string ip)
   signal directConnectRequested(var consoleObj)
+  signal timeRangeSelected(string range)
 
   implicitHeight: siteCardCol.implicitHeight + Style.space(18)
   height: implicitHeight
@@ -88,19 +92,26 @@ BorderSurface {
         visible: siteCardSurface.cloudMode && siteCardSurface.rowData.gatewayModel !== undefined && siteCardSurface.rowData.gatewayModel !== ""
         radius: 3
         implicitHeight: Style.space(16)
-        implicitWidth: gwBadgeText.implicitWidth + Style.space(8)
+        implicitWidth: Math.min(Style.space(110), gwBadgeText.implicitWidth + Style.space(8))
         color: siteCardSurface.track
         border.width: 1
         border.color: siteCardSurface.outline
         Layout.alignment: Qt.AlignVCenter
+        clip: true
         Text {
           textFormat: Text.PlainText;
           id: gwBadgeText
-          anchors.centerIn: parent
+          anchors.verticalCenter: parent.verticalCenter
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.leftMargin: Style.space(4)
+          anchors.rightMargin: Style.space(4)
+          horizontalAlignment: Text.AlignHCenter
           text: Model.safe(siteCardSurface.rowData.gatewayModel)
           color: siteCardSurface.foreground
           font.family: siteCardSurface.fontFamily
           font.pixelSize: Style.font.caption - 2
+          elide: Text.ElideRight
         }
       }
 
@@ -180,8 +191,8 @@ BorderSurface {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: {
-              var target = sc ? (sc.directConnectUrl || ("https://" + sc.directConnectDomain)) : ""
-              if (target) Quickshell.execDetached(["xdg-open", target])
+              var target = sc ? Model.normalizeWebUrl(sc.directConnectUrl || sc.directConnectDomain || "") : ""
+              if (Model.isSafeWebUrl(target)) Quickshell.execDetached(["xdg-open", target])
               siteCardSurface.directConnectRequested(sc)
             }
           }
@@ -300,45 +311,90 @@ BorderSurface {
       }
     }
 
-    // Expandable Multi-Protocol Action Chooser
-    MultiProtocolChooser {
-      visible: siteCardSurface.isChooserOpen
+    // Expandable Multi-Protocol Action Chooser (lazy-loaded to avoid overhead on large fleets)
+    Loader {
+      active: siteCardSurface.isChooserOpen
+      visible: active
       Layout.fillWidth: true
-      device: ({
-        name: (siteCardSurface.rowData.name || "Site") + " Gateway",
-        model: siteCardSurface.rowData.gatewayModel || "Gateway",
-        ip: siteCardSurface.rowData.gatewayIp,
-        hostId: siteCardSurface.rowData.hostId,
-        site: siteCardSurface.rowData.name,
-        online: siteCardSurface.rowData.status !== "down"
-      })
-      consoleObj: siteCardSurface.siteConsole
-      foreground: siteCardSurface.foreground
-      dim: siteCardSurface.dim
-      accent: siteCardSurface.accent
-      card: siteCardSurface.card
-      cardHover: siteCardSurface.cardHover
-      track: siteCardSurface.track
-      outline: siteCardSurface.outline
-      urgent: siteCardSurface.urgent
-      healthy: siteCardSurface.healthy
-      fontFamily: siteCardSurface.fontFamily
-      onLaunchSsh: function(ip, user) { siteCardSurface.launchSshRequested(ip, user) }
-      onLaunchPing: function(ip) { siteCardSurface.launchPingRequested(ip) }
-      onOpenDirectConnect: function(c) { siteCardSurface.directConnectRequested(c) }
-      onCloseRequested: { siteCardSurface.isChooserOpen = false }
+      sourceComponent: Component {
+        MultiProtocolChooser {
+          device: ({
+            name: (siteCardSurface.rowData.name || "Site") + " Gateway",
+            model: siteCardSurface.rowData.gatewayModel || "Gateway",
+            ip: siteCardSurface.rowData.gatewayIp,
+            hostId: siteCardSurface.rowData.hostId,
+            site: siteCardSurface.rowData.name,
+            online: siteCardSurface.rowData.status !== "down"
+          })
+          consoleObj: siteCardSurface.siteConsole
+          foreground: siteCardSurface.foreground
+          dim: siteCardSurface.dim
+          accent: siteCardSurface.accent
+          card: siteCardSurface.card
+          cardHover: siteCardSurface.cardHover
+          track: siteCardSurface.track
+          outline: siteCardSurface.outline
+          urgent: siteCardSurface.urgent
+          healthy: siteCardSurface.healthy
+          fontFamily: siteCardSurface.fontFamily
+          onLaunchSsh: function(ip, user) { siteCardSurface.launchSshRequested(ip, user) }
+          onLaunchPing: function(ip) { siteCardSurface.launchPingRequested(ip) }
+          onOpenDirectConnect: function(c) { siteCardSurface.directConnectRequested(c) }
+          onCloseRequested: { siteCardSurface.isChooserOpen = false }
+        }
+      }
+    }
+
+    // Compact toggle for large fleets (>8 sites) when sparkline is collapsed
+    Rectangle {
+      visible: siteCardSurface.cloudMode && siteCardSurface.rowData.status !== undefined && !siteCardSurface.sparklineExpanded
+      Layout.fillWidth: true
+      implicitHeight: Style.space(22)
+      radius: 3
+      color: expandChartMouse.containsMouse ? siteCardSurface.cardHover : siteCardSurface.track
+      border.width: 1
+      border.color: siteCardSurface.outline
+      RowLayout {
+        anchors.fill: parent
+        anchors.leftMargin: Style.space(8)
+        anchors.rightMargin: Style.space(8)
+        Text {
+          textFormat: Text.PlainText
+          text: "WAN Throughput · ↓ " + Model.formatRate(siteCardSurface.rowData.rxRate || 0) + "bps · ↑ " + Model.formatRate(siteCardSurface.rowData.txRate || 0) + "bps"
+          color: siteCardSurface.dim
+          font.family: siteCardSurface.fontFamily
+          font.pixelSize: Style.font.caption - 2
+          elide: Text.ElideRight
+          Layout.fillWidth: true
+        }
+        Text {
+          textFormat: Text.PlainText
+          text: "Show chart ▾"
+          color: siteCardSurface.accent
+          font.family: siteCardSurface.fontFamily
+          font.pixelSize: Style.font.caption - 2
+          font.bold: true
+        }
+      }
+      MouseArea {
+        id: expandChartMouse
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: siteCardSurface.sparklineExpanded = true
+      }
     }
 
     // Row 3: 24-Hour WAN Sparkline (matching Overview tab, filtered for this site)
     WanSparkline {
       id: siteWanSparkline
-      visible: siteCardSurface.cloudMode && siteCardSurface.rowData.status !== undefined
+      visible: siteCardSurface.cloudMode && siteCardSurface.rowData.status !== undefined && siteCardSurface.sparklineExpanded
       site: siteCardSurface.rowData
       throughputData: siteCardSurface.rowData ? Model.getSiteThroughput24h(siteCardSurface.rowData) : null
       compact: false
       interactive: true
       range: siteCardSurface.timeRange // range: "24h"
-      onRangeSelected: function(r) { siteCardSurface.timeRange = r }
+      onRangeSelected: function(r) { siteCardSurface.timeRangeSelected(r) }
       downloadColor: siteCardSurface.accent
       uploadColor: siteCardSurface.healthy
       foreground: siteCardSurface.foreground

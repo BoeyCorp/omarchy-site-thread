@@ -13,6 +13,12 @@ Column {
   property var issuesList: []
   property int activeIssuesCount: 0
   property string issueFilter: "all"
+  readonly property var filteredIssues: {
+    var list = root.issuesList || []
+    if (root.issueFilter === "active") return list.filter(function(i) { return i.active === true })
+    if (root.issueFilter === "resolved") return list.filter(function(i) { return i.active !== true })
+    return list
+  }
 
   property color foreground: (Color.foreground || "#D8DEE9")
   property color dim: (Color.dim || Qt.darker(foreground, 1.35))
@@ -110,12 +116,7 @@ Column {
 
             // Issue list items (Active on top, Resolved greyed out below)
             Repeater {
-              model: {
-                var list = root.issuesList || []
-                if (root.issueFilter === "active") return list.filter(function(i) { return i.active === true })
-                if (root.issueFilter === "resolved") return list.filter(function(i) { return i.active !== true })
-                return list
-              }
+              model: root.filteredIssues
 
               BorderSurface {
                 required property var modelData
@@ -198,9 +199,14 @@ Column {
 
             Text {
               textFormat: Text.PlainText
-              visible: (root.issuesList || []).length === 0
+              visible: root.filteredIssues.length === 0
               width: parent.width
-              text: "No issues reported across your UniFi fleet. All systems operational."
+              wrapMode: Text.WordWrap
+              text: root.issueFilter === "active"
+                ? "No active issues right now. All systems operational."
+                : (root.issueFilter === "resolved"
+                  ? "No resolved issues in history."
+                  : "No issues reported across your UniFi fleet. All systems operational.")
               horizontalAlignment: Text.AlignHCenter
               color: root.dim
               font.family: root.fontFamily

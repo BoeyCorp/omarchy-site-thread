@@ -25,7 +25,7 @@ Rectangle {
   border.color: valColor
   clip: true
 
-  Behavior on color { ColorAnimation { duration: 120 } }
+  Behavior on color { ColorAnimation { duration: Style.duration(120) } }
 
   ColumnLayout {
     anchors.fill: parent

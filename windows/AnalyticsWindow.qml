@@ -22,7 +22,7 @@ FloatingWindow {
   property bool isRefreshing: false
 
   property var fleetData: null
-  property color foreground: (Color.popups && Color.popups.foreground) ? Color.popups.foreground : (Color.foreground || "#D8DEE9")
+  property color foreground: (Color.popups && Color.popups.text) ? Color.popups.text : (Color.foreground || "#D8DEE9")
   property color background: (Color.popups && Color.popups.background) ? Color.popups.background : (Color.background || "#1E1E2E")
   property color accent: Color.accent || "#89B4FA"
   property color healthy: "#10B981"
@@ -241,7 +241,11 @@ FloatingWindow {
     onExited: function(code) {
       var target = root.pendingPingTarget || "Host"
       if (code === 0) {
-        root.statusToast = "Ping test completed: " + target + " reachable (<5ms)"
+        var outStr = String(pingOut.text || "")
+        var avgMatch = outStr.match(/=\s*[0-9.]+\/([0-9.]+)\//)
+        var singleMatch = outStr.match(/time=([0-9.]+)\s*ms/)
+        var rttLabel = avgMatch ? (" (" + avgMatch[1] + " ms avg)") : (singleMatch ? (" (" + singleMatch[1] + " ms)") : "")
+        root.statusToast = "Ping test completed: " + target + " reachable" + rttLabel
         root.toastType = "success"
       } else {
         root.statusToast = "Ping test completed: " + target + " unreachable or timeout"
@@ -389,11 +393,12 @@ FloatingWindow {
   }
 
   function pingHost(ip) {
-    if (!ip) return
-    root.pendingPingTarget = String(ip)
-    root.statusToast = "Pinging target host " + ip + "..."
+    var h = String(ip || "").trim()
+    if (!h || !/^[A-Za-z0-9._:-]+$/.test(h) || h.indexOf("-") === 0) return
+    root.pendingPingTarget = h
+    root.statusToast = "Pinging target host " + h + "..."
     root.toastType = "info"
-    pingProc.command = ["ping", "-c", "3", "-W", "2", String(ip)]
+    pingProc.command = ["ping", "-c", "3", "-W", "2", "--", h]
     pingProc.running = true
   }
 
@@ -406,9 +411,10 @@ FloatingWindow {
   }
 
   function openExternalUrl(url) {
-    if (!url) return
-    Quickshell.execDetached(["xdg-open", String(url)])
-    root.statusToast = "Opening " + String(url) + "..."
+    var u = String(url || "").trim()
+    if (!Model.isSafeWebUrl(u)) return
+    Quickshell.execDetached(["xdg-open", u])
+    root.statusToast = "Opening " + u + "..."
     root.toastType = "info"
     toastTimer.restart()
   }
@@ -706,7 +712,7 @@ FloatingWindow {
               Layout.fillWidth: true
               Layout.alignment: Qt.AlignVCenter
               textFormat: Text.PlainText;
-              text: "WAN & Outages (" + (root.fleetData && root.fleetData.wans ? root.fleetData.wans.length : 0) + ")"
+              text: "WAN & Outages (" + (root.fleetData && root.fleetData.wans ? root.fleetData.wans.filter(function(w) { return w && w.plugged }).length : 0) + ")"
               color: root.currentTab === 2 ? root.foreground : root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption - 2
@@ -725,7 +731,7 @@ FloatingWindow {
 
           PanelToolTip {
             visible: tab2Mouse.containsMouse
-            text: "WAN & Outages (" + (root.fleetData && root.fleetData.wans ? root.fleetData.wans.length : 0) + ")"
+            text: "WAN & Outages (" + (root.fleetData && root.fleetData.wans ? root.fleetData.wans.filter(function(w) { return w && w.plugged }).length : 0) + ")"
             fontFamily: root.fontFamily
           }
         }
@@ -993,6 +999,7 @@ FloatingWindow {
         Layout.fillHeight: true
 
         fleetData: root.fleetData
+        isLightTheme: root.isLightTheme
         clientSearch: root.clientSearch
         clientSiteFilter: root.clientSiteFilter
         clientMediumFilter: root.clientMediumFilter
@@ -1159,6 +1166,7 @@ FloatingWindow {
         Layout.fillHeight: true
 
         fleetData: root.fleetData
+        isLightTheme: root.isLightTheme
         fleetUpdates: root.fleetUpdates
         fleetBackups: root.fleetBackups
         fleetOperations: root.fleetOperations

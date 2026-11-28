@@ -17,7 +17,33 @@ Column {
   property string deviceFilter: "all"
   property var fleetDevices: []
   property string timeRange: "24 hours"
+  property string siteSearchQuery: ""
+  property string siteStatusFilter: "all"
   readonly property var timeOptions: ["24 hours", "12 hours", "6 hours", "1 hour"]
+  readonly property var filteredSites: {
+    var src = root.cloudMode
+      ? (root.fleetData && root.fleetData.sites ? root.fleetData.sites : [])
+      : (root.fleetData && root.fleetData.network && root.fleetData.network.devices ? root.fleetData.network.devices : [])
+    var q = String(root.siteSearchQuery || "").toLowerCase().trim()
+    var st = root.siteStatusFilter || "all"
+    var out = []
+    for (var i = 0; i < src.length; i++) {
+      var item = src[i]
+      if (!item) continue
+      if (root.cloudMode && st !== "all") {
+        var statusStr = String(item.status || "up").toLowerCase()
+        if (st === "down" && statusStr !== "down") continue
+        if (st === "backup" && statusStr !== "backup") continue
+        if (st === "up" && statusStr !== "up") continue
+      }
+      if (q !== "") {
+        var hay = (String(item.name || "") + " " + String(item.gatewayModel || "") + " " + String(item.isp || "") + " " + String(item.gatewayIp || "") + " " + String(item.ip || "")).toLowerCase()
+        if (hay.indexOf(q) < 0) continue
+      }
+      out.push(item)
+    }
+    return out
+  }
 
   property color foreground: (Color.foreground || "#D8DEE9")
   property color dim: (Color.dim || Qt.darker(foreground, 1.35))
@@ -297,9 +323,15 @@ Column {
 
                   Text {
                     textFormat: Text.PlainText;
-                    text: (root.fleetData && root.fleetData.sdwan && root.fleetData.sdwan.connections && root.fleetData.sdwan.connections.length > 0)
-                      ? (root.fleetData.sdwan.connections[0].siteA + " (" + root.fleetData.sdwan.connections[0].subnetA + ") ⇄ " + root.fleetData.sdwan.connections[0].siteB + " (" + root.fleetData.sdwan.connections[0].subnetB + ") · Latency " + (root.fleetData.sdwan.ping < 1 ? "<1ms" : root.fleetData.sdwan.ping + "ms"))
-                      : "Inter-site mesh active · Cross-subnet routing enabled"
+                    text: {
+                      var conns = (root.fleetData && root.fleetData.sdwan && root.fleetData.sdwan.connections) ? root.fleetData.sdwan.connections : []
+                      if (conns.length === 0) return "Inter-site mesh active · Cross-subnet routing enabled"
+                      var c0 = conns[0]
+                      var base = c0.siteA + (c0.subnetA ? (" (" + c0.subnetA + ")") : "") + " ⇄ " + c0.siteB + (c0.subnetB ? (" (" + c0.subnetB + ")") : "")
+                      var extra = conns.length > 1 ? (" · +" + (conns.length - 1) + " more tunnel" + (conns.length > 2 ? "s" : "")) : ""
+                      var pingTxt = " · Latency " + (root.fleetData.sdwan.ping < 1 ? "<1ms" : root.fleetData.sdwan.ping + "ms")
+                      return base + extra + pingTxt
+                    }
                     color: root.dim
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.caption - 2
@@ -360,7 +392,7 @@ Column {
             BorderSurface {
               id: wifiSpectrumCard
               width: root.width
-              implicitHeight: wifiCardRow.implicitHeight + Style.space(16)
+              implicitHeight: wifiCardRow.implicitHeight + Style.space(20)
               height: implicitHeight
               color: wifiCardMouse.containsMouse ? root.cardHover : root.card
               radius: Style.cornerRadius
@@ -376,8 +408,11 @@ Column {
 
               RowLayout {
                 id: wifiCardRow
-                anchors.fill: parent
-                anchors.margins: Style.space(10)
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: Style.space(10)
+                anchors.rightMargin: Style.space(10)
                 spacing: Style.space(8)
 
                 Text {
@@ -390,9 +425,11 @@ Column {
 
                 ColumnLayout {
                   Layout.fillWidth: true
+                  Layout.minimumWidth: 0
                   spacing: Style.space(2)
 
                   RowLayout {
+                    Layout.fillWidth: true
                     spacing: Style.space(6)
                     Text {
                       textFormat: Text.PlainText;
@@ -401,10 +438,16 @@ Column {
                       font.family: root.fontFamily
                       font.pixelSize: Style.font.caption
                       font.bold: true
+                      elide: Text.ElideRight
+                      Layout.fillWidth: true
+                      Layout.minimumWidth: 0
                     }
                     Rectangle {
+                      id: wifiSsidPillRect
                       implicitHeight: Style.space(16)
                       implicitWidth: wifiSsidPillText.implicitWidth + Style.space(8)
+                      Layout.preferredHeight: implicitHeight
+                      Layout.preferredWidth: implicitWidth
                       radius: 2
                       color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.2)
                       Text {
@@ -490,7 +533,7 @@ Column {
             BorderSurface {
               id: firmwareCard
               width: root.width
-              implicitHeight: fwCardRow.implicitHeight + Style.space(16)
+              implicitHeight: fwCardRow.implicitHeight + Style.space(20)
               height: implicitHeight
               color: fwCardMouse.containsMouse ? root.cardHover : root.card
               radius: Style.cornerRadius
@@ -508,8 +551,11 @@ Column {
 
               RowLayout {
                 id: fwCardRow
-                anchors.fill: parent
-                anchors.margins: Style.space(10)
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: Style.space(10)
+                anchors.rightMargin: Style.space(10)
                 spacing: Style.space(8)
 
                 Text {
@@ -522,9 +568,11 @@ Column {
 
                 ColumnLayout {
                   Layout.fillWidth: true
+                  Layout.minimumWidth: 0
                   spacing: Style.space(2)
 
                   RowLayout {
+                    Layout.fillWidth: true
                     spacing: Style.space(6)
                     Text {
                       textFormat: Text.PlainText;
@@ -533,10 +581,16 @@ Column {
                       font.family: root.fontFamily
                       font.pixelSize: Style.font.caption
                       font.bold: true
+                      elide: Text.ElideRight
+                      Layout.fillWidth: true
+                      Layout.minimumWidth: 0
                     }
                     Rectangle {
+                      id: fwPillRect
                       implicitHeight: Style.space(16)
                       implicitWidth: fwPillText.implicitWidth + Style.space(8)
+                      Layout.preferredHeight: implicitHeight
+                      Layout.preferredWidth: implicitWidth
                       radius: 2
                       color: firmwareCard.pendingUpCount > 0 ? Qt.rgba(root.backup.r, root.backup.g, root.backup.b, 0.2) : Qt.rgba(root.healthy.r, root.healthy.g, root.healthy.b, 0.2)
                       Text {
@@ -616,15 +670,92 @@ Column {
               }
             }
 
+            // Site Search & Status Filter Bar (scales for large fleets)
+            RowLayout {
+              visible: root.cloudMode && (root.fleetData.sites ? root.fleetData.sites.length : 0) > 1
+              width: root.width
+              spacing: Style.space(6)
+
+              SearchField {
+                Layout.fillWidth: true
+                placeholderText: "Filter sites by name, ISP, gateway…"
+                text: root.siteSearchQuery
+                onTextChanged: root.siteSearchQuery = text
+                onCleared: root.siteSearchQuery = ""
+                foreground: root.foreground
+                dim: root.dim
+                accent: root.accent
+                track: root.track
+                outline: root.outline
+                fontFamily: root.fontFamily
+              }
+
+              RowLayout {
+                spacing: Style.space(3)
+                Repeater {
+                  model: [
+                    { id: "all", label: "All" },
+                    { id: "down", label: "Down" },
+                    { id: "backup", label: "Backup" },
+                    { id: "up", label: "Online" }
+                  ]
+                  delegate: Rectangle {
+                    required property var modelData
+                    readonly property bool sel: root.siteStatusFilter === modelData.id
+                    implicitHeight: Style.space(22)
+                    implicitWidth: sfLbl.implicitWidth + Style.space(10)
+                    radius: 3
+                    color: sel ? (modelData.id === "down" ? root.urgent : (modelData.id === "backup" ? root.backup : root.accent)) : (sfMouse.containsMouse ? root.cardHover : root.track)
+                    border.width: 1
+                    border.color: sel ? color : root.outline
+                    Text {
+                      id: sfLbl
+                      textFormat: Text.PlainText
+                      anchors.centerIn: parent
+                      text: modelData.label
+                      color: sel ? root.accentForeground : root.foreground
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption - 2
+                      font.bold: sel
+                    }
+                    MouseArea {
+                      id: sfMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: root.siteStatusFilter = modelData.id
+                    }
+                  }
+                }
+              }
+            }
+
+            Rectangle {
+              visible: root.filteredSites.length === 0
+              width: root.width
+              height: Style.space(44)
+              radius: Style.cornerRadius
+              color: root.track
+              border.width: 1
+              border.color: root.outline
+              Text {
+                textFormat: Text.PlainText
+                anchors.centerIn: parent
+                text: (root.siteSearchQuery !== "" || root.siteStatusFilter !== "all") ? "No sites match the current filter" : "No sites found"
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+              }
+            }
+
             Repeater {
-              model: root.cloudMode
-                ? (root.fleetData.sites || [])
-                : (root.fleetData.network && root.fleetData.network.devices ? root.fleetData.network.devices : [])
+              model: root.filteredSites
               delegate: SiteRow {
                 id: siteCardSurface
                 width: root.width
                 cloudMode: root.cloudMode
                 timeRange: root.timeRange
+                showSparklineByDefault: root.filteredSites.length <= 8
                 siteConsole: (modelData && modelData.hostId) ? root.getSiteConsole(modelData.hostId) : null
                 foreground: root.foreground
                 dim: root.dim
@@ -642,10 +773,8 @@ Column {
                 onSiteClicked: function(s) { root.openSite(s) }
                 onLaunchSshRequested: function(ip, user) { root.launchSsh(ip, user) }
                 onLaunchPingRequested: function(ip) { root.launchPing(ip) }
-                onTimeRangeChanged: {
-                  if (siteCardSurface.timeRange && siteCardSurface.timeRange !== root.timeRange) {
-                    root.timeRange = siteCardSurface.timeRange
-                  }
+                onTimeRangeSelected: function(r) {
+                  if (r && r !== root.timeRange) root.timeRange = r
                 }
               }
             }
@@ -672,7 +801,10 @@ Column {
               onSshRequested: function(ip, user) { root.launchSsh(ip, user) }
               onPingRequested: function(ip) { root.launchPing(ip) }
               onWebRequested: function(ip) {
-                if (ip) Quickshell.execDetached(["xdg-open", "https://" + ip])
+                var target = Model.normalizeWebUrl(ip)
+                if (Model.isSafeWebUrl(target)) {
+                  Quickshell.execDetached(["xdg-open", target])
+                }
               }
             }
           }

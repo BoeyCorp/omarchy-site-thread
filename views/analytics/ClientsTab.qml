@@ -11,6 +11,7 @@ ColumnLayout {
   id: root
 
   property var fleetData: ({})
+  property bool isLightTheme: false
   property string clientSearch: ""
   property string clientSiteFilter: "All"
   property string clientMediumFilter: "All"
@@ -50,6 +51,28 @@ ColumnLayout {
   spacing: Style.space(10)
 
   readonly property var rawClients: root.fleetData && root.fleetData.clients ? root.fleetData.clients : []
+  readonly property var clientSiteOptions: {
+    var totalCount = rawClients ? rawClients.length : 0
+    var opts = [{ value: "All", label: "All Sites", description: totalCount + " clients total" }]
+    var siteMap = {}
+    for (var i = 0; i < rawClients.length; i++) {
+      var sn = rawClients[i].siteName || "Default Site"
+      siteMap[sn] = (siteMap[sn] || 0) + 1
+    }
+    if (root.fleetData && root.fleetData.sites) {
+      for (var j = 0; j < root.fleetData.sites.length; j++) {
+        var s = root.fleetData.sites[j]
+        var sName = s && (s.name || s.id) ? (s.name || s.id) : ""
+        if (sName && siteMap[sName] === undefined) siteMap[sName] = 0
+      }
+    }
+    var keys = Object.keys(siteMap).sort()
+    for (var k = 0; k < keys.length; k++) {
+      var c = siteMap[keys[k]]
+      opts.push({ value: keys[k], label: keys[k], description: c + (c === 1 ? " client" : " clients") })
+    }
+    return opts
+  }
   readonly property var filteredClients: {
     var list = rawClients
     var query = root.clientSearch.toLowerCase().trim()
@@ -72,12 +95,13 @@ ColumnLayout {
   SectionCard {
     Layout.fillWidth: true
     Layout.fillHeight: true
+    clip: false
     title: "FLEET CLIENT ROSTER & UPLINK TOPOLOGY"
     subtitle: "WiFi signal metrics (dBm), radio protocols (WiFi 6/7), uplink associations, and transfer stats"
     iconText: ""
     titleColor: root.foreground
     fontFamily: root.fontFamily
-    badgeText: root.clientsUnavailable ? "UNAVAILABLE" : (String(tab1View.filteredClients.length) + " / " + String(tab1View.rawClients.length) + " CLIENTS")
+    badgeText: root.clientsUnavailable ? "UNAVAILABLE" : (String(root.filteredClients.length) + " / " + String(root.rawClients.length) + " CLIENTS")
     badgeColor: root.clientsUnavailable ? root.urgent : root.accent
 
           // Compact Search & Filter Toolbar
@@ -97,6 +121,35 @@ ColumnLayout {
               fontFamily: root.fontFamily
               onTextChanged: root.clientSearch = text
               onCleared: root.clientSearch = ""
+            }
+
+            // Site Filter Dropdown
+            Rectangle {
+              Layout.preferredWidth: Style.space(160)
+              Layout.preferredHeight: Style.space(28)
+              radius: Style.cornerRadius
+              color: root.isLightTheme ? "#ffffff" : "#1e1e2e"
+              border.width: 1
+              border.color: root.outline
+
+              SearchableDropdown {
+                id: clientSiteDropdown
+                anchors.fill: parent
+                rowHeight: Style.space(28)
+                showLabel: false
+                value: root.clientSiteFilter
+                options: root.clientSiteOptions
+                placeholderText: "Filter site..."
+                emptyText: "No sites match"
+                foreground: root.foreground
+                background: root.isLightTheme ? "#ffffff" : "#1e1e2e"
+                popupBorder: root.accent
+                accent: root.accent
+                fontFamily: root.fontFamily
+                onChanged: function(val) {
+                  root.clientSiteFilter = val
+                }
+              }
             }
 
             // Medium Filter Pills
@@ -136,7 +189,7 @@ ColumnLayout {
           }
 
           Rectangle {
-            visible: tab1View.filteredClients.length === 0
+            visible: root.filteredClients.length === 0
             Layout.fillWidth: true
             implicitHeight: Style.space(56)
             radius: 5
@@ -153,7 +206,7 @@ ColumnLayout {
                 Layout.alignment: Qt.AlignHCenter
                 text: root.clientsUnavailable
                   ? "Client telemetry unavailable (endpoint stat/sta error)"
-                  : (tab1View.rawClients.length === 0 ? "No clients discovered in fleet" : "No clients match the current search or filters.")
+                  : (root.rawClients.length === 0 ? "No clients discovered in fleet" : "No clients match the current search or filters.")
                 color: root.clientsUnavailable ? root.urgent : root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
@@ -177,7 +230,7 @@ ColumnLayout {
             Layout.fillWidth: true
             height: Style.space(22)
             color: "transparent"
-            visible: Boolean(tab1View.filteredClients.length > 0)
+            visible: Boolean(root.filteredClients.length > 0)
 
                 RowLayout {
                   anchors.fill: parent
@@ -268,13 +321,13 @@ ColumnLayout {
           // High-density virtualized tabular client rows
           ListView {
             id: clientListView
-            visible: Boolean(tab1View.filteredClients.length > 0)
+            visible: Boolean(root.filteredClients.length > 0)
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             spacing: Style.space(6)
             boundsBehavior: Flickable.StopAtBounds
-            model: tab1View.filteredClients
+            model: root.filteredClients
             delegate: Rectangle {
               required property var modelData
               width: clientListView.width
@@ -350,7 +403,13 @@ ColumnLayout {
                           Text {
                             id: siteTagText
                             textFormat: Text.PlainText;
-                            anchors.centerIn: parent
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: 4
+                            anchors.rightMargin: 4
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideRight
                             text: modelData.siteName || "Site"
                             color: root.accent
                             font.family: root.fontFamily
@@ -423,7 +482,7 @@ ColumnLayout {
 
                         Text {
                           textFormat: Text.PlainText;
-                          text: modelData.isWired ? "Link 1000 Mbps" : (String(modelData.signal) + " dBm")
+                          text: modelData.isWired ? (modelData.rxRate ? ("Link " + Math.round(modelData.rxRate) + " Mbps") : "Wired Link") : (String(modelData.signal) + " dBm")
                           color: modelData.isWired ? root.foreground : (modelData.signal > -65 ? root.healthy : (modelData.signal > -75 ? root.backup : root.urgent))
                           font.family: root.fontFamily
                           font.pixelSize: Style.font.caption - 1

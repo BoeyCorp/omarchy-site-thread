@@ -6,6 +6,7 @@ import qs.Ui
 import "../.."
 import "../../components"
 import "../../Model.js" as Model
+import "../../QrCode.js" as QrCode
 
 ColumnLayout {
   id: root
@@ -17,7 +18,15 @@ ColumnLayout {
   property string wlanSiteFilter: "All"
   property var selectedWlanForQr: null
   property bool showQrModal: false
+  property bool showQrPassword: false
   property bool isLightTheme: false
+  onSelectedWlanForQrChanged: {
+    showQrPassword = false
+    qrCanvas.requestPaint()
+  }
+  onShowQrModalChanged: {
+    if (showQrModal) qrCanvas.requestPaint()
+  }
 
   property color foreground: (Color.foreground || "#D8DEE9")
   property color dim: (Color.dim || Qt.darker(foreground, 1.35))
@@ -106,6 +115,28 @@ ColumnLayout {
       list.push(w)
     }
     return list
+  }
+
+  readonly property var filteredAps: {
+    var aps = (root.fleetSpectrum && root.fleetSpectrum.accessPoints) ? root.fleetSpectrum.accessPoints : []
+    if (root.wlanSiteFilter === "All") return aps
+    return aps.filter(function(ap) {
+      return (ap.siteName || "Default Site") === root.wlanSiteFilter || ap.siteName === root.wlanSiteFilter
+    })
+  }
+  readonly property string securityPostureText: {
+    var list = root.rawWlans || []
+    if (list.length === 0) return "No SSIDs"
+    var wpa3 = 0, openCount = 0
+    for (var i = 0; i < list.length; i++) {
+      var sec = String(list[i].security || "").toUpperCase()
+      if (sec.indexOf("WPA3") >= 0) wpa3++
+      else if (sec.indexOf("OPEN") >= 0 || !list[i].passphrase) openCount++
+    }
+    if (openCount > 0) return wpa3 + " WPA3 · " + openCount + " Open"
+    if (wpa3 === list.length) return "All WPA3 Protected"
+    if (wpa3 > 0) return wpa3 + "/" + list.length + " WPA3 · WPA2"
+    return "WPA2 Protected"
   }
 
         Flickable {
@@ -212,7 +243,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 1
                     Text { textFormat: Text.PlainText; text: "SECURITY POSTURE"; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 2; elide: Text.ElideRight; Layout.fillWidth: true }
-                    Text { textFormat: Text.PlainText; text: "WPA3 & 802.11k/v/r Active"; color: root.healthy; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+                    Text { textFormat: Text.PlainText; text: root.securityPostureText; color: root.healthy; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
                   }
                 }
               }
@@ -299,7 +330,7 @@ ColumnLayout {
                     rowHeight: Style.space(28)
                     showLabel: false
                     value: root.wlanSiteFilter
-                    options: tab5View.siteFilterOptions
+                    options: root.siteFilterOptions
                     placeholderText: "Search sites..."
                     emptyText: "No sites match"
                     foreground: root.foreground
@@ -320,7 +351,7 @@ ColumnLayout {
               textFormat: Text.PlainText;
               text: root.wlansUnavailable
                 ? "FLEET WIRELESS NETWORKS (UNAVAILABLE)"
-                : ("FLEET WIRELESS NETWORKS & QR ONBOARDING (" + tab5View.filteredWlans.length + ")")
+                : ("FLEET WIRELESS NETWORKS & QR ONBOARDING (" + root.filteredWlans.length + ")")
               color: root.wlansUnavailable ? root.urgent : root.accent
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
@@ -328,7 +359,7 @@ ColumnLayout {
             }
 
             Rectangle {
-              visible: tab5View.filteredWlans.length === 0
+              visible: root.filteredWlans.length === 0
               Layout.fillWidth: true
               implicitHeight: Style.space(56)
               radius: 5
@@ -345,7 +376,7 @@ ColumnLayout {
                   Layout.alignment: Qt.AlignHCenter
                   text: root.wlansUnavailable
                     ? "WLAN telemetry unavailable (endpoint rest/wlanconf error)"
-                    : (tab5View.rawWlans.length === 0 ? "No wireless networks discovered in fleet" : "No wireless networks match the current search or filters.")
+                    : (root.rawWlans.length === 0 ? "No wireless networks discovered in fleet" : "No wireless networks match the current search or filters.")
                   color: root.wlansUnavailable ? root.urgent : root.dim
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.caption
@@ -371,19 +402,23 @@ ColumnLayout {
               spacing: Style.space(8)
 
               Repeater {
-                model: tab5View.filteredWlans
+                model: root.filteredWlans
                 delegate: BorderSurface {
                   id: wlanCard
                   required property var modelData
+                  property bool revealPassphrase: false
                   width: Math.floor((tab5ContentCol.width - Style.space(8)) / 2)
-                  implicitHeight: wlanCol.implicitHeight + Style.space(16)
+                  implicitHeight: wlanCol.implicitHeight + Style.space(20)
+                  height: implicitHeight
                   color: root.card
                   radius: 6
                   borderSpec: Border.flat(root.outline, 1)
 
                   ColumnLayout {
                     id: wlanCol
-                    anchors.fill: parent
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
                     anchors.margins: Style.space(10)
                     spacing: Style.space(6)
 
@@ -476,11 +511,38 @@ ColumnLayout {
                             Layout.fillWidth: true
                             Layout.alignment: Qt.AlignVCenter
                             textFormat: Text.PlainText;
-                            text: modelData.passphrase || "None / Open"
+                            text: !modelData.passphrase ? "None / Open" : (wlanCard.revealPassphrase ? modelData.passphrase : "••••••••••••")
                             color: root.foreground
                             font.family: root.fontFamily
                             font.pixelSize: Style.font.caption - 1
                             elide: Text.ElideRight
+                          }
+                          Rectangle {
+                            visible: Boolean(modelData.passphrase)
+                            Layout.preferredWidth: Style.space(18)
+                            Layout.preferredHeight: Style.space(18)
+                            radius: 3
+                            color: revealMouse.containsMouse ? root.cardHover : "transparent"
+                            Text {
+                              textFormat: Text.PlainText
+                              anchors.centerIn: parent
+                              text: wlanCard.revealPassphrase ? "" : ""
+                              color: revealMouse.containsMouse ? root.accent : root.dim
+                              font.family: root.fontFamily
+                              font.pixelSize: 9
+                            }
+                            MouseArea {
+                              id: revealMouse
+                              anchors.fill: parent
+                              hoverEnabled: true
+                              cursorShape: Qt.PointingHandCursor
+                              onClicked: wlanCard.revealPassphrase = !wlanCard.revealPassphrase
+                            }
+                            PanelToolTip {
+                              visible: revealMouse.containsMouse
+                              text: wlanCard.revealPassphrase ? "Hide passphrase" : "Reveal passphrase"
+                              fontFamily: root.fontFamily
+                            }
                           }
                         }
                       }
@@ -593,10 +655,10 @@ ColumnLayout {
                   Layout.fillWidth: true
                   spacing: Style.space(16)
 
-                  // Stylized QR Matrix Canvas
+                  // Real Scannable ISO/IEC 18004 QR Matrix Canvas
                   Rectangle {
-                    width: Style.space(120)
-                    height: Style.space(120)
+                    width: Style.space(144)
+                    height: Style.space(144)
                     radius: 6
                     color: "#ffffff"
                     border.width: 1
@@ -608,32 +670,32 @@ ColumnLayout {
                       anchors.margins: Style.space(8)
                       onPaint: {
                         var ctx = getContext("2d")
+                        if (!ctx) return
                         ctx.fillStyle = "#ffffff"
                         ctx.fillRect(0, 0, width, height)
+                        if (!root.selectedWlanForQr) return
+
+                        var w = root.selectedWlanForQr
+                        var uri = (w.qrCode && String(w.qrCode).indexOf("WIFI:") === 0)
+                          ? String(w.qrCode)
+                          : QrCode.buildWifiUri(w.name || "", w.passphrase || "", w.security || "WPA", Boolean(w.hidden))
+                        var qr = QrCode.encode(uri)
+                        if (!qr || !qr.modules || qr.size <= 0) return
+
+                        var quiet = 2
+                        var total = qr.size + quiet * 2
+                        var cell = Math.floor(Math.min(width, height) / total)
+                        if (cell < 1) cell = 1
+                        var drawnSize = cell * total
+                        var ox = Math.floor((width - drawnSize) / 2)
+                        var oy = Math.floor((height - drawnSize) / 2)
+
                         ctx.fillStyle = "#000000"
-
-                        var n = 15
-                        var cell = width / n
-                        var seedStr = root.selectedWlanForQr ? (root.selectedWlanForQr.name + root.selectedWlanForQr.passphrase) : "wifi"
-                        var hash = 0
-                        for (var k = 0; k < seedStr.length; k++) hash = (hash * 31 + seedStr.charCodeAt(k)) & 0x7fffffff
-
-                        // Corner 1
-                        ctx.fillRect(0, 0, cell * 4, cell * 4)
-                        ctx.fillStyle = "#ffffff"; ctx.fillRect(cell, cell, cell * 2, cell * 2); ctx.fillStyle = "#000000"
-                        // Corner 2
-                        ctx.fillRect(width - cell * 4, 0, cell * 4, cell * 4)
-                        ctx.fillStyle = "#ffffff"; ctx.fillRect(width - cell * 3, cell, cell * 2, cell * 2); ctx.fillStyle = "#000000"
-                        // Corner 3
-                        ctx.fillRect(0, height - cell * 4, cell * 4, cell * 4)
-                        ctx.fillStyle = "#ffffff"; ctx.fillRect(cell, height - cell * 3, cell * 2, cell * 2); ctx.fillStyle = "#000000"
-
-                        // Data matrix pseudo-bits
-                        for (var r = 0; r < n; r++) {
-                          for (var c = 0; c < n; c++) {
-                            if ((r < 4 && c < 4) || (r < 4 && c >= n - 4) || (r >= n - 4 && c < 4)) continue
-                            var bit = ((hash ^ (r * 13 + c * 23)) % 7) < 3
-                            if (bit) ctx.fillRect(c * cell, r * cell, cell - 0.5, cell - 0.5)
+                        for (var r = 0; r < qr.size; r++) {
+                          for (var c = 0; c < qr.size; c++) {
+                            if (qr.modules[r][c]) {
+                              ctx.fillRect(ox + (c + quiet) * cell, oy + (r + quiet) * cell, cell, cell)
+                            }
                           }
                         }
                       }
@@ -645,10 +707,34 @@ ColumnLayout {
                     Layout.fillWidth: true
                     spacing: Style.space(4)
 
-                    Text { textFormat: Text.PlainText; text: "SSID: " + (root.selectedWlanForQr ? root.selectedWlanForQr.name : ""); color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall; font.bold: true }
-                    Text { textFormat: Text.PlainText; text: "Security: " + (root.selectedWlanForQr ? root.selectedWlanForQr.security : "") + " · Site: " + (root.selectedWlanForQr ? root.selectedWlanForQr.siteName : ""); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
-                    Text { textFormat: Text.PlainText; text: "Password: " + (root.selectedWlanForQr ? root.selectedWlanForQr.passphrase : ""); color: root.accent; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall; font.bold: true }
-                    Text { textFormat: Text.PlainText; text: "Point phone camera or scanner at QR code to auto-connect to this Wi-Fi network."; color: root.healthy; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 1 }
+                    Text { textFormat: Text.PlainText; text: "SSID: " + (root.selectedWlanForQr ? root.selectedWlanForQr.name : ""); color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+                    Text { textFormat: Text.PlainText; text: "Security: " + (root.selectedWlanForQr ? root.selectedWlanForQr.security : "") + " · Site: " + (root.selectedWlanForQr ? root.selectedWlanForQr.siteName : ""); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; elide: Text.ElideRight; Layout.fillWidth: true }
+                    RowLayout {
+                      Layout.fillWidth: true
+                      spacing: Style.space(6)
+                      Text {
+                        textFormat: Text.PlainText
+                        text: "Password: " + (!root.selectedWlanForQr || !root.selectedWlanForQr.passphrase ? "None / Open" : (root.showQrPassword ? root.selectedWlanForQr.passphrase : "••••••••••••"))
+                        color: root.accent
+                        font.family: root.fontFamily
+                        font.pixelSize: Style.font.bodySmall
+                        font.bold: true
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                      }
+                      Rectangle {
+                        visible: Boolean(root.selectedWlanForQr && root.selectedWlanForQr.passphrase)
+                        implicitHeight: Style.space(18)
+                        implicitWidth: qrRevTxt.implicitWidth + Style.space(10)
+                        radius: 3
+                        color: qrRevMouse.containsMouse ? root.cardHover : root.card
+                        border.width: 1
+                        border.color: root.outline
+                        Text { id: qrRevTxt; textFormat: Text.PlainText; anchors.centerIn: parent; text: root.showQrPassword ? "Hide" : "Show"; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 2 }
+                        MouseArea { id: qrRevMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.showQrPassword = !root.showQrPassword }
+                      }
+                    }
+                    Text { textFormat: Text.PlainText; text: "Point phone camera or scanner at QR code to auto-connect to this Wi-Fi network."; color: root.healthy; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 1; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
                     RowLayout {
                       spacing: Style.space(8)
@@ -734,14 +820,20 @@ ColumnLayout {
                 delegate: BorderSurface {
                   required property var modelData
                   Layout.fillWidth: true
+                  Layout.preferredWidth: 1
+                  Layout.minimumWidth: 0
                   implicitHeight: bandCol.implicitHeight + Style.space(16)
+                  Layout.preferredHeight: bandCol.implicitHeight + Style.space(16)
                   color: root.card
                   radius: 6
+                  clip: true
                   borderSpec: Border.flat(root.outline, 1)
 
                   ColumnLayout {
                     id: bandCol
-                    anchors.fill: parent
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
                     anchors.margins: Style.space(8)
                     spacing: Style.space(5)
 
@@ -773,20 +865,22 @@ ColumnLayout {
 
                     RowLayout {
                       Layout.fillWidth: true
-                      Text { textFormat: Text.PlainText; text: "Utilization: " + modelData.utilization + "%"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 1; font.bold: true }
-                      Text { textFormat: Text.PlainText; text: "Interference: " + modelData.interference + "%"; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 2 }
-                      Text { textFormat: Text.PlainText; text: "Noise: " + modelData.noiseFloor + "dBm"; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 2 }
+                      spacing: Style.space(6)
+                      Text { textFormat: Text.PlainText; text: "Util: " + modelData.utilization + "%"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 1; font.bold: true; elide: Text.ElideRight }
+                      Text { textFormat: Text.PlainText; text: "Int: " + modelData.interference + "%"; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 2; elide: Text.ElideRight }
+                      Text { textFormat: Text.PlainText; text: "Noise: " + modelData.noiseFloor + "dBm"; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 2; elide: Text.ElideRight; Layout.fillWidth: true }
                     }
 
-                    // Channel badges row
-                    RowLayout {
+                    // Channel badges (wrapping Flow so >3 channels never overflow)
+                    Flow {
+                      Layout.fillWidth: true
                       spacing: Style.space(4)
                       Repeater {
                         model: modelData.channels || []
                         delegate: Rectangle {
                           required property var modelData
-                          implicitHeight: Style.space(16)
-                          implicitWidth: chText.implicitWidth + Style.space(6)
+                          width: chText.implicitWidth + Style.space(6)
+                          height: Style.space(16)
                           radius: 2
                           color: root.track
                           Text { textFormat: Text.PlainText; id: chText; anchors.centerIn: parent; text: "Ch " + modelData.channel + " (" + modelData.utilization + "%)"; color: root.dim; font.family: root.fontFamily; font.pixelSize: 8 }
@@ -835,8 +929,21 @@ ColumnLayout {
 
                 Rectangle { Layout.fillWidth: true; height: 1; color: root.outline }
 
+                Text {
+                  textFormat: Text.PlainText
+                  visible: root.filteredAps.length === 0
+                  Layout.fillWidth: true
+                  horizontalAlignment: Text.AlignHCenter
+                  text: root.wlanSiteFilter === "All" ? "No access points discovered in fleet" : ("No access points found for " + root.wlanSiteFilter)
+                  color: root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
+                  topPadding: Style.space(8)
+                  bottomPadding: Style.space(8)
+                }
+
                 Repeater {
-                  model: (root.fleetSpectrum && root.fleetSpectrum.accessPoints) ? root.fleetSpectrum.accessPoints : []
+                  model: root.filteredAps
                   delegate: RowLayout {
                     required property var modelData
                     Layout.fillWidth: true

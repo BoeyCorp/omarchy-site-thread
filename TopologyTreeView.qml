@@ -300,17 +300,35 @@ ColumnLayout {
   function getUnassignedClients() {
     var allClients = siteClients()
     var devList = siteDevices()
+    var devIds = {}
+    var devMacs = {}
+    var devNames = {}
+    for (var d = 0; d < devList.length; d++) {
+      var dev = devList[d]
+      if (!dev) continue
+      if (dev.id) devIds[String(dev.id).toLowerCase()] = true
+      if (dev._id) devIds[String(dev._id).toLowerCase()] = true
+      var dm = normalizeMac(dev.mac)
+      if (dm) devMacs[dm] = true
+      var dn = String(dev.name || "").toLowerCase().trim()
+      if (dn) devNames[dn] = true
+    }
     var unassigned = []
     for (var i = 0; i < allClients.length; i++) {
       var c = allClients[i]
-      var matched = false
-      for (var d = 0; d < devList.length; d++) {
-        var clients = getClientsForDevice(devList[d])
-        if (clients.indexOf(c) >= 0) {
-          matched = true
-          break
-        }
-      }
+      if (!c) continue
+      var cUpId = String(c.uplinkDeviceId || "").toLowerCase()
+      var cApMac = normalizeMac(c.apMac)
+      var cUpMac = normalizeMac(c.uplinkMac)
+      var cSwMac = normalizeMac(c.swMac)
+      var cApName = String(c.apName || "").toLowerCase().trim()
+      var cUpName = String(c.uplinkName || "").toLowerCase().trim()
+      var matched = (cUpId && devIds[cUpId])
+        || (cApMac && devMacs[cApMac])
+        || (cUpMac && devMacs[cUpMac])
+        || (cSwMac && devMacs[cSwMac])
+        || (cApName && devNames[cApName])
+        || (cUpName && devNames[cUpName])
       if (!matched) unassigned.push(c)
     }
     return unassigned
@@ -1169,7 +1187,7 @@ ColumnLayout {
         property var dev: modelData.device
         visible: modelData.type === "device" && modelData.depth >= 2
         Layout.fillWidth: true
-        Layout.leftMargin: Style.space(14) * modelData.depth
+        Layout.leftMargin: Style.space(14) * Math.min(4, modelData.depth)
         implicitHeight: t2Col.implicitHeight + Style.space(10)
         radius: 4
         color: root.card
@@ -1501,7 +1519,7 @@ ColumnLayout {
         property var cl: modelData.client
         visible: modelData.type === "client" && !!clientCard.cl
         Layout.fillWidth: true
-        Layout.leftMargin: Style.space(14) * modelData.depth
+        Layout.leftMargin: Style.space(14) * Math.min(4, modelData.depth)
         implicitHeight: clientInnerCol.implicitHeight + Style.space(8)
         radius: 3
         color: clientHoverMouse.containsMouse ? root.cardHover : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.03)

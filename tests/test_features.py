@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import atexit
 import importlib.machinery
 import importlib.util
 from contextlib import redirect_stdout
@@ -18,6 +19,22 @@ SPEC = importlib.util.spec_from_loader(LOADER.name, LOADER)
 assert SPEC is not None
 SITE_THREAD = importlib.util.module_from_spec(SPEC)
 LOADER.exec_module(SITE_THREAD)
+
+# Isolate all filesystem state during unit tests so running tests never reads or pollutes real user config/cache
+_TEST_STATE_DIR = tempfile.TemporaryDirectory(prefix="site-thread-tests-")
+atexit.register(_TEST_STATE_DIR.cleanup)
+_TEST_STATE_PATH = Path(_TEST_STATE_DIR.name)
+SITE_THREAD.CONFIG_DIR = _TEST_STATE_PATH / "config"
+SITE_THREAD.CONFIG_FILE = SITE_THREAD.CONFIG_DIR / "connection.json"
+SITE_THREAD.ISSUES_FILE = SITE_THREAD.CONFIG_DIR / "issues.json"
+SITE_THREAD.LEGACY_CONFIG_FILE = _TEST_STATE_PATH / "legacy" / "connection.json"
+SITE_THREAD.RUNTIME_DIR = _TEST_STATE_PATH / "runtime"
+SITE_THREAD.CACHE_DIR = _TEST_STATE_PATH / "cache"
+SITE_THREAD.SITE_CACHE_DIR = SITE_THREAD.CACHE_DIR / "sites"
+SITE_THREAD.TELEMETRY_CACHE_DIR = SITE_THREAD.CACHE_DIR / "telemetry"
+SITE_THREAD.RECENT_OPS_FILE = SITE_THREAD.CACHE_DIR / "recent_operations.json"
+SITE_THREAD.OPERATIONS_HISTORY_FILE = SITE_THREAD.CACHE_DIR / "operations_history.json"
+SITE_THREAD.DEVICE_NAMES_FILE = SITE_THREAD.CACHE_DIR / "device_names.json"
 
 
 def load_analytics_qml() -> str:
@@ -921,7 +938,7 @@ class FirmwareLifecycleManagementTests(unittest.TestCase):
 
     def test_tab6_empty_state_and_tab5_site_filter(self) -> None:
         self.assertIn("All fleet hardware devices are up to date on official firmware", self.analytics_qml)
-        self.assertIn("tab5View.siteFilterOptions", self.analytics_qml)
+        self.assertIn("root.siteFilterOptions", self.analytics_qml)
         self.assertIn("All Devices Up to Date", self.analytics_qml)
         self.assertIn("id: wifiSiteDropdown", self.analytics_qml)
         self.assertIn('placeholderText: "Search sites..."', self.analytics_qml)
@@ -2449,7 +2466,6 @@ class LiveWanSparklinesTests(unittest.TestCase):
         self.assertIn("property bool compact: false", self.sparkline_qml)
         self.assertIn("Canvas {", self.sparkline_qml)
         self.assertIn("id: sparkCanvas", self.sparkline_qml)
-        self.assertIn("id: rollingTick", self.sparkline_qml)
         self.assertIn("24-HOUR WAN THROUGHPUT", self.sparkline_qml)
         self.assertIn("downloadColor", self.sparkline_qml)
         self.assertIn("uploadColor", self.sparkline_qml)
@@ -2474,11 +2490,11 @@ class LiveWanSparklinesTests(unittest.TestCase):
         self.assertIn("implicitHeight: Style.space(100)", self.siterow_qml)
         self.assertIn("downloadColor: siteCardSurface.accent", self.siterow_qml)
         self.assertIn("uploadColor: siteCardSurface.healthy", self.siterow_qml)
-        self.assertIn("Math.max(40, Math.ceil(root.peakRx / 20) * 20)", self.sparkline_qml)
+        self.assertIn("Model.computeNiceChartMax(root.peakRx, root.peakTx)", self.sparkline_qml)
         self.assertIn("getThroughputDate", self.sparkline_qml)
         self.assertIn("getThroughputTime", self.sparkline_qml)
         self.assertIn("id: infoCard", self.sparkline_qml)
-        self.assertIn('text: root.range || "24h"', self.sparkline_qml)
+        self.assertIn('text: root.activeRange || "24h"', self.sparkline_qml)
         self.assertIn('"24h ago", "18h", "12h", "6h", "Now"', self.sparkline_qml)
 
     def test_sites_tab_time_options(self) -> None:
@@ -2687,7 +2703,7 @@ class HierarchicalTopologyTreeTests(unittest.TestCase):
         self.assertIn("modelData.type === \"client\"", self.topology_qml)
         self.assertIn("modelData.type === \"device\"", self.topology_qml)
         self.assertIn("c.uplinkDeviceId", self.topology_qml)
-        self.assertIn("Layout.leftMargin: Style.space(14) * modelData.depth", self.topology_qml)
+        self.assertIn("Layout.leftMargin: Style.space(14) * Math.min(4, modelData.depth)", self.topology_qml)
 
         # Verify daisy chaining and client parent resolution in python logic
         site = SITE_THREAD.demo_site("console-home", "home")
@@ -2948,7 +2964,7 @@ class PerformanceOptimizationTests(unittest.TestCase):
     def test_clients_tab_uses_virtualized_list_view(self) -> None:
         # Must use virtualized ListView rather than eager Repeater in Flickable
         self.assertIn("id: clientListView", self.clients_qml)
-        self.assertIn("model: tab1View.filteredClients", self.clients_qml)
+        self.assertIn("model: root.filteredClients", self.clients_qml)
         self.assertIn("boundsBehavior: Flickable.StopAtBounds", self.clients_qml)
         self.assertNotIn("id: clientListCol", self.clients_qml)
 
@@ -2972,6 +2988,250 @@ class PerformanceOptimizationTests(unittest.TestCase):
                 self.assertIsNone(non_existent)
             finally:
                 SITE_THREAD.TELEMETRY_CACHE_DIR = orig_dir
+
+
+class ReviewFixesAndScalingTests(unittest.TestCase):
+    def test_v2_aggregated_dashboard_wan_history_and_live_rates(self) -> None:
+        raw_hosts = [
+            {
+                "id": "h_v2",
+                "reportedState": {
+                    "state": "connected",
+                    "name": "Office",
+                    "controllers": [{"name": "network", "isInstalled": True, "isRunning": True}],
+                    "wans": [
+                        {"interface": "eth4", "port": 4, "speedType": "1GbE", "plugged": True, "ipv4": "1.2.3.4", "type": "WAN"}
+                    ],
+                },
+            }
+        ]
+        sites = [
+            {
+                "id": "s_v2",
+                "hostId": "h_v2",
+                "siteSlug": "default",
+                "name": "Office",
+                "status": "up",
+            }
+        ]
+        # avg_rx_rate_bps is bytes/sec: 1_250_000 Bps == 10.0 Mbps; 250_000 Bps == 2.0 Mbps
+        v2_resp = {
+            "wan_activity": {
+                "total_activity": {
+                    "history": [
+                        {
+                            "timestamp": 1795800000000 + i * 300000,
+                            "avg_rx_rate_bps": 1_250_000.0 if i == 287 else 625_000.0,
+                            "avg_tx_rate_bps": 250_000.0,
+                            "avg_latency_ms": 8.5,
+                            "avg_packet_loss_pct": 0.25,
+                        }
+                        for i in range(288)
+                    ]
+                }
+            },
+            "wan": {
+                "wan_details": [
+                    {
+                        "network_group": "WAN",
+                        "stats": {"activity": {"rx_bytes-r": 2_500_000, "tx_bytes-r": 500_000}},
+                    }
+                ]
+            },
+        }
+
+        def fake_cloud_json(key, ep, method="GET", payload=None):
+            if "aggregated-dashboard" in ep:
+                return 200, v2_resp
+            return 200, {"data": []}
+
+        with patch.object(SITE_THREAD, "cloud_json_request", side_effect=fake_cloud_json):
+            details = SITE_THREAD.extract_telemetry_details("fake_key", raw_hosts, sites)
+
+        self.assertIn("s_v2", details.wan_history)
+        hist = details.wan_history["s_v2"]
+        self.assertEqual(len(hist["rx"]), 288)
+        self.assertEqual(hist["rx"][0], 5.0)
+        self.assertEqual(hist["rx"][-1], 10.0)
+        self.assertEqual(hist["tx"][0], 2.0)
+        self.assertEqual(len(hist["timestamps"]), 288)
+        self.assertEqual(details.wan_live_rates["s_v2"], {"rxRate": 20.0, "txRate": 4.0})
+        wans = details[0]
+        self.assertEqual(wans[0]["latencyMs"], 8.5)
+        self.assertEqual(wans[0]["packetLossPct"], 0.25)
+
+    def test_stat_device_gateway_fallback_live_wan_rate(self) -> None:
+        raw_hosts = [
+            {
+                "id": "h_gw_rate",
+                "reportedState": {
+                    "state": "connected",
+                    "name": "Home",
+                    "controllers": [{"name": "network", "isInstalled": True, "isRunning": True}],
+                },
+            }
+        ]
+        sites = [{"id": "s_gw", "hostId": "h_gw_rate", "siteSlug": "default", "name": "Home", "status": "up"}]
+
+        def fake_cloud_json(key, ep, method="GET", payload=None):
+            if "stat/device" in ep:
+                return 200, {
+                    "data": [
+                        {
+                            "type": "udm",
+                            "mac": "aa:bb:cc:dd:ee:01",
+                            "wan1": {"up": True, "rx_rate": 12_500_000, "tx_rate": 2_500_000},
+                        }
+                    ]
+                }
+            return 404, {}
+
+        with patch.object(SITE_THREAD, "cloud_json_request", side_effect=fake_cloud_json):
+            details = SITE_THREAD.extract_telemetry_details("fake_key", raw_hosts, sites)
+
+        self.assertEqual(details.wan_live_rates["s_gw"], {"rxRate": 12.5, "txRate": 2.5})
+
+    def test_classify_wifi_band_6ghz_detection(self) -> None:
+        self.assertEqual(SITE_THREAD.classify_wifi_band(True, 0), "Ethernet")
+        self.assertEqual(SITE_THREAD.classify_wifi_band(False, 6, "ng"), "2.4 GHz")
+        self.assertEqual(SITE_THREAD.classify_wifi_band(False, 36, "na"), "5 GHz")
+        self.assertEqual(SITE_THREAD.classify_wifi_band(False, 37, "6e"), "6 GHz")
+        self.assertEqual(SITE_THREAD.classify_wifi_band(False, 5, "6g"), "6 GHz")
+        self.assertEqual(SITE_THREAD.classify_wifi_band(False, 197, ""), "6 GHz")
+
+    def test_build_cloud_site_enriches_clients_from_sta_payload(self) -> None:
+        def fake_cloud_json(key, ep, method="GET", payload=None):
+            if ep.endswith("/network/integration/v1/sites"):
+                return 200, {"data": [{"id": "s_local", "internalReference": "default", "name": "Home"}]}
+            if ep.endswith("/devices"):
+                return 200, {"data": [{"id": "dev1", "name": "AP1", "macAddress": "aa:bb:cc:dd:ee:ff", "model": "U7 Pro", "state": "ONLINE"}]}
+            if ep.endswith("/clients"):
+                return 200, {"data": [{"id": "c1", "name": "Phone", "macAddress": "11:22:33:44:55:66", "type": "WIRELESS", "uplinkDeviceId": "dev1"}]}
+            if ep.endswith("/stat/device"):
+                return 200, {"data": []}
+            if ep.endswith("/stat/sta"):
+                return 200, {"data": [{"mac": "11:22:33:44:55:66", "channel": 37, "radio": "6e", "signal": -52, "radio_proto": "be", "rx_rate": 2400000, "tx_rate": 1200000}]}
+            return 200, {"data": []}
+
+        with patch.object(SITE_THREAD, "cloud_json_request", side_effect=fake_cloud_json):
+            site_res = SITE_THREAD.build_cloud_site("fake_key", "host1234", "s_local")
+
+        clients = site_res["network"]["clients"]
+        self.assertEqual(len(clients), 1)
+        self.assertEqual(clients[0]["band"], "6 GHz")
+        self.assertEqual(clients[0]["channel"], 37)
+        self.assertEqual(clients[0]["signal"], -52)
+        self.assertEqual(clients[0]["radioProto"], "WiFi 7 (be)")
+
+    def test_site_coordinates_golden_angle_no_collision(self) -> None:
+        coords = {SITE_THREAD.site_coordinates({}, "Australia/Brisbane", idx) for idx in range(15)}
+        self.assertEqual(len(coords), 15)
+
+    def test_sdwan_aggregates_multiple_configs(self) -> None:
+        def fake_cloud_json(key, ep, method="GET", payload=None):
+            if ep == "/v1/sd-wan-configs":
+                return 200, {"data": [{"id": "c1", "name": "Mesh A", "type": "s2s"}, {"id": "c2", "name": "Mesh B", "type": "s2s"}]}
+            if ep == "/v1/sd-wan-configs/c1":
+                return 200, {"data": {"devices": [{"hostId": "h1", "name": "Site1", "sites": [{"siteId": "s1", "networks": [{"subnet": "10.0.1.0/24"}]}]}]}}
+            if ep == "/v1/sd-wan-configs/c2":
+                return 200, {"data": {"devices": [{"hostId": "h2", "name": "Site2", "sites": [{"siteId": "s2", "networks": [{"subnet": "10.0.2.0/24"}]}]}]}}
+            if ep.endswith("/status"):
+                return 200, {"data": {"status": {"connections": [{"sites": [{"hostId": "h1", "siteId": "s1", "status": {"connected": True, "ping": 12}}, {"hostId": "h2", "siteId": "s2", "status": {"connected": True, "ping": 14}}]}]}}}
+            return 404, {}
+
+        with patch.object(SITE_THREAD, "cloud_json_request", side_effect=fake_cloud_json):
+            res = SITE_THREAD.get_sdwan_telemetry("fake_key")
+
+        self.assertTrue(res["available"])
+        self.assertEqual(res["configCount"], 2)
+        self.assertEqual(len(res["connections"]), 2)
+        self.assertIn("Mesh A (+1)", res["name"])
+
+    def test_command_upgrade_all_live_cloud_dispatches_cmd_devmgr(self) -> None:
+        posted: list[tuple[str, dict]] = []
+
+        def fake_cloud_json(key, ep, method="GET", payload=None):
+            if method == "POST" and "cmd/devmgr" in ep:
+                posted.append((ep, payload or {}))
+                return 200, {"meta": {"rc": "ok"}}
+            if ep.endswith("/network/integration/v1/sites"):
+                return 200, {"data": [{"id": "s1", "internalReference": "default"}]}
+            return 200, {"data": []}
+
+        def fake_cloud_rows(key, ep):
+            if ep == "/v1/hosts":
+                return [{"id": "h1", "name": "HQ"}]
+            if ep == "/v1/devices":
+                return [
+                    {
+                        "hostId": "h1",
+                        "hostName": "HQ",
+                        "devices": [
+                            {
+                                "name": "Core Switch",
+                                "model": "USW Pro 24",
+                                "mac": "aa:bb:cc:11:22:33",
+                                "version": "7.0.1",
+                                "firmwareStatus": "updateAvailable",
+                                "latestVersion": "7.0.50",
+                            }
+                        ],
+                    }
+                ]
+            return []
+
+        out = io.StringIO()
+        with patch.object(SITE_THREAD, "read_config", return_value={"mode": "cloud"}), \
+             patch.object(SITE_THREAD, "secret_lookup", return_value="real_key_12345678"), \
+             patch.object(SITE_THREAD, "cloud_rows", side_effect=fake_cloud_rows), \
+             patch.object(SITE_THREAD, "cloud_json_request", side_effect=fake_cloud_json), \
+             redirect_stdout(out):
+            with self.assertRaises(SystemExit) as cm:
+                SITE_THREAD.command_upgrade_all("all")
+            self.assertEqual(cm.exception.code, 0)
+
+        res = json.loads(out.getvalue())
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["dispatched"], 1)
+        self.assertEqual(len(posted), 1)
+        self.assertEqual(posted[0][1], {"cmd": "upgrade", "mac": "aa:bb:cc:11:22:33"})
+
+    def test_command_prefetch_sites_does_not_call_full_summary(self) -> None:
+        out = io.StringIO()
+        with patch.object(SITE_THREAD, "read_config", return_value={"mode": "cloud"}), \
+             patch.object(SITE_THREAD, "secret_lookup", return_value="real_key_12345678"), \
+             patch.object(SITE_THREAD, "build_cloud_summary", side_effect=AssertionError("must not call full summary")), \
+             patch.object(SITE_THREAD, "cloud_rows", return_value=[{"hostId": "h1", "siteId": "s1"}]), \
+             patch.object(SITE_THREAD, "build_cloud_site", return_value={"ok": True, "siteId": "s1"}), \
+             redirect_stdout(out):
+            with self.assertRaises(SystemExit) as cm:
+                SITE_THREAD.command_prefetch_sites()
+            self.assertEqual(cm.exception.code, 0)
+        res = json.loads(out.getvalue())
+        self.assertEqual(res["count"], 1)
+
+    def test_qml_ui_fixes_and_qr_module(self) -> None:
+        self.assertTrue((ROOT / "QrCode.js").is_file())
+        panel = (ROOT / "Panel.qml").read_text(encoding="utf-8")
+        wifi = (ROOT / "views" / "analytics" / "WifiTab.qml").read_text(encoding="utf-8")
+        consoles = (ROOT / "views" / "analytics" / "ConsolesTab.qml").read_text(encoding="utf-8")
+        firmware = (ROOT / "views" / "analytics" / "FirmwareTab.qml").read_text(encoding="utf-8")
+        overview_tab = (ROOT / "views" / "analytics" / "OverviewTab.qml").read_text(encoding="utf-8")
+        issues_view = (ROOT / "views" / "IssuesView.qml").read_text(encoding="utf-8")
+        protect_view = (ROOT / "views" / "ProtectView.qml").read_text(encoding="utf-8")
+
+        self.assertIn("onClearHistoryRequested: root.clearResolvedIssues()", panel)
+        self.assertIn("maxVisibleDots: 6", panel)
+        self.assertIn('QrCode.js" as QrCode', wifi)
+        self.assertIn("QrCode.encode(uri)", wifi)
+        self.assertIn("revealPassphrase", wifi)
+        self.assertIn("indexInRawConsoles", consoles)
+        self.assertIn("GridLayout {", firmware)
+        self.assertIn("id: updateSiteDropdown", firmware)
+        self.assertIn("readonly property var activeThroughput:", overview_tab)
+        self.assertIn('s.status !== "down"', overview_tab)
+        self.assertIn("filteredIssues.length === 0", issues_view)
+        self.assertIn("signal selectCameraRequested(var camera)", protect_view)
 
 
 if __name__ == "__main__":

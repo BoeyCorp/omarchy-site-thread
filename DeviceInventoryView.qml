@@ -9,6 +9,7 @@ ColumnLayout {
 
   property var devices: []
   property string currentFilter: "all"
+  property string searchQuery: ""
   property bool partial: false
   property var failedEndpoints: []
   property int activeChooserIndex: -1
@@ -37,21 +38,29 @@ ColumnLayout {
   spacing: Style.space(10)
 
   function deviceCategory(d) {
-    if (!d || !d.model) return "other"
-    var m = String(d.model).toLowerCase()
-    if (m.indexOf("ucg") >= 0 || m.indexOf("udm") >= 0 || m.indexOf("uxg") >= 0 || m.indexOf("gateway") >= 0) return "gateways"
+    if (!d) return "other"
+    var m = String(d.model || d.type || "").toLowerCase()
+    if (m.indexOf("ucg") >= 0 || m.indexOf("udm") >= 0 || m.indexOf("uxg") >= 0 || m.indexOf("usg") >= 0 || m.indexOf("gateway") >= 0) return "gateways"
     if (m.indexOf("usw") >= 0 || m.indexOf("switch") >= 0) return "switches"
-    if (m.indexOf("u7") >= 0 || m.indexOf("u6") >= 0 || m.indexOf("nano") >= 0 || m.indexOf("ap") >= 0 || m.indexOf("hd") >= 0) return "aps"
+    if (m.indexOf("u7") >= 0 || m.indexOf("u6") >= 0 || m.indexOf("uap") >= 0 || m.indexOf("nano") >= 0 || m.indexOf("ap") >= 0 || m.indexOf("hd") >= 0) return "aps"
     if (m.indexOf("unas") >= 0 || m.indexOf("nvr") >= 0 || m.indexOf("storage") >= 0) return "storage"
+    if (m.indexOf("uvc") >= 0 || m.indexOf("cam") >= 0 || m.indexOf("doorbell") >= 0 || m.indexOf("protect") >= 0 || m.indexOf("ai pro") >= 0) return "cameras"
     return "other"
   }
 
   function filteredDevices() {
     var list = Array.isArray(root.devices) ? root.devices : []
-    if (root.currentFilter === "all") return list
+    var q = String(root.searchQuery || "").toLowerCase().trim()
     var out = []
     for (var i = 0; i < list.length; i++) {
-      if (deviceCategory(list[i]) === root.currentFilter) out.push(list[i])
+      var d = list[i]
+      if (!d) continue
+      if (root.currentFilter !== "all" && deviceCategory(d) !== root.currentFilter) continue
+      if (q !== "") {
+        var hay = (String(d.name || "") + " " + String(d.model || "") + " " + String(d.ip || "") + " " + String(d.site || "") + " " + String(d.id || d.mac || "")).toLowerCase()
+        if (hay.indexOf(q) < 0) continue
+      }
+      out.push(d)
     }
     return out
   }
@@ -64,6 +73,27 @@ ColumnLayout {
       if (deviceCategory(list[i]) === cat) count++
     }
     return count
+  }
+
+  // Search Input
+  SearchField {
+    Layout.fillWidth: true
+    placeholderText: "Search devices by name, model, IP, site…"
+    text: root.searchQuery
+    onTextChanged: {
+      root.searchQuery = text
+      root.activeChooserIndex = -1
+    }
+    onCleared: {
+      root.searchQuery = ""
+      root.activeChooserIndex = -1
+    }
+    foreground: root.foreground
+    dim: root.dim
+    accent: root.accent
+    track: root.track
+    outline: root.outline
+    fontFamily: root.fontFamily
   }
 
   // Filter Bar
@@ -84,7 +114,9 @@ ColumnLayout {
           { id: "gateways", label: "Gateways (" + countCategory("gateways") + ")" },
           { id: "switches", label: "Switches (" + countCategory("switches") + ")" },
           { id: "aps", label: "APs (" + countCategory("aps") + ")" },
-          { id: "storage", label: "Storage (" + countCategory("storage") + ")" }
+          { id: "storage", label: "Storage (" + countCategory("storage") + ")" },
+          { id: "cameras", label: "Cameras (" + countCategory("cameras") + ")" },
+          { id: "other", label: "Other (" + countCategory("other") + ")" }
         ]
         delegate: Rectangle {
           required property var modelData
@@ -233,7 +265,8 @@ ColumnLayout {
               font.pixelSize: Style.font.caption
               font.bold: true
               elide: Text.ElideRight
-              Layout.maximumWidth: Style.space(165)
+              Layout.fillWidth: true
+              Layout.minimumWidth: 0
               Layout.alignment: Qt.AlignVCenter
             }
 
@@ -245,11 +278,9 @@ ColumnLayout {
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption - 1
               elide: Text.ElideRight
-              Layout.maximumWidth: Style.space(95)
+              Layout.maximumWidth: Style.space(130)
               Layout.alignment: Qt.AlignVCenter
             }
-
-            Item { Layout.fillWidth: true }
 
             // Site Badge
             Rectangle {
@@ -453,26 +484,30 @@ ColumnLayout {
             }
           }
 
-          // Expandable Multi-Protocol Action Chooser Popover
-          MultiProtocolChooser {
-            visible: devCard.isChooserOpen
+          // Expandable Multi-Protocol Action Chooser Popover (lazy-loaded)
+          Loader {
+            active: devCard.isChooserOpen
+            visible: active
             Layout.fillWidth: true
-            device: modelData
-            preferredTerminal: root.preferredTerminal
-            foreground: root.foreground
-            dim: root.dim
-            accent: root.accent
-            card: root.card
-            cardHover: root.cardHover
-            track: root.track
-            outline: root.outline
-            urgent: root.urgent
-            healthy: root.healthy
-            fontFamily: root.fontFamily
-            onLaunchSsh: function(ip, user) { root.sshRequested(ip, user) }
-            onLaunchPing: function(ip) { root.pingRequested(ip) }
-            onOpenWeb: function(url) { root.webRequested(url) }
-            onCloseRequested: { root.activeChooserIndex = -1 }
+            sourceComponent: Component {
+              MultiProtocolChooser {
+                device: devCard.modelData
+                preferredTerminal: root.preferredTerminal
+                foreground: root.foreground
+                dim: root.dim
+                accent: root.accent
+                card: root.card
+                cardHover: root.cardHover
+                track: root.track
+                outline: root.outline
+                urgent: root.urgent
+                healthy: root.healthy
+                fontFamily: root.fontFamily
+                onLaunchSsh: function(ip, user) { root.sshRequested(ip, user) }
+                onLaunchPing: function(ip) { root.pingRequested(ip) }
+                onCloseRequested: { root.activeChooserIndex = -1 }
+              }
+            }
           }
         }
       }

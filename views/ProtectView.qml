@@ -33,10 +33,14 @@ Column {
   property color urgent: (Color.urgent || "#FF4D5A")
   property string fontFamily: Style.font.family
 
-  signal selectCameraRequested(string camId, string camName)
+  signal selectCameraRequested(var camera)
   signal cleanupPriorSnapshotRequested()
-  function selectCamera(camId, camName) {
-    selectCameraRequested(camId, camName)
+  function selectCamera(camOrId, camName) {
+    if (camOrId && typeof camOrId === "object") {
+      selectCameraRequested(camOrId)
+    } else {
+      selectCameraRequested({ id: String(camOrId || ""), name: String(camName || "Camera") })
+    }
   }
 
             spacing: Style.space(8)
@@ -142,15 +146,16 @@ Column {
                     border.width: String(modelData.id) === root.selectedCameraId ? 1 : 0
                     border.color: root.accent
                     ColumnLayout {
-                      anchors.centerIn: parent
+                      anchors.fill: parent
+                      anchors.margins: Style.space(4)
                       spacing: 1
-                      Text { textFormat: Text.PlainText; text: Model.safe(modelData.name, "Camera"); color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 1; font.bold: true; elide: Text.ElideRight; Layout.alignment: Qt.AlignHCenter }
-                      Text { textFormat: Text.PlainText; text: modelData.online ? "ONLINE" : "OFFLINE"; color: modelData.online ? root.dim : root.urgent; font.family: root.fontFamily; font.pixelSize: 8; Layout.alignment: Qt.AlignHCenter }
+                      Text { textFormat: Text.PlainText; text: Model.safe(modelData.name, "Camera"); color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 1; font.bold: true; elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter; Layout.fillWidth: true }
+                      Text { textFormat: Text.PlainText; text: modelData.online ? "ONLINE" : "OFFLINE"; color: modelData.online ? root.dim : root.urgent; font.family: root.fontFamily; font.pixelSize: 8; horizontalAlignment: Text.AlignHCenter; Layout.fillWidth: true }
                     }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.selectCamera(modelData) }
                   }
                 }
               }
             }
-            Text { textFormat: Text.PlainText; visible: !root.fleetData.protect || !root.fleetData.protect.available; width: root.width; text: root.cloudMode ? "Site Manager did not report Protect devices for this account" : "UniFi Protect is unavailable for this connection"; horizontalAlignment: Text.AlignHCenter; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall }
+            Text { textFormat: Text.PlainText; visible: !root.fleetData.protect || !root.fleetData.protect.available; width: root.width; wrapMode: Text.WordWrap; text: root.cloudMode ? "Site Manager did not report Protect devices for this account" : "UniFi Protect is unavailable for this connection"; horizontalAlignment: Text.AlignHCenter; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall }
           }

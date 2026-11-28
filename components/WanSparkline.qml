@@ -29,6 +29,8 @@ Item {
 
   property var rxData: []
   property var txData: []
+  property var timestamps: []
+  property int intervalMinutes: 5
   property real currentRx: 0.0
   property real currentTx: 0.0
   property real peakRx: 0.0
@@ -36,35 +38,41 @@ Item {
   property int hoverIndex: -1
   property real hoverMouseX: 0
   property real hoverMouseY: 0
+  property real chartLeftPad: 38
+  property string _localRange: ""
+  readonly property string activeRange: _localRange !== "" ? _localRange : (root.range || "24h")
 
   implicitWidth: compact ? Style.space(120) : Style.space(320)
   implicitHeight: compact ? Style.space(26) : Style.space(100)
 
-  function getThroughputDate(idx) {
-    var totalLen = (root.rxData && root.rxData.length > 0) ? root.rxData.length : 24
-    if (idx < 0 || idx >= totalLen) return ""
-    var intervalMins = (totalLen > 24 || totalLen === 12 || (root.range && String(root.range).indexOf("60s") === -1)) ? 5 : 60
+  function _timestampForIndex(idx) {
+    var totalLen = (root.rxData && root.rxData.length > 0) ? root.rxData.length : 0
+    if (idx < 0 || idx >= totalLen) return 0
+    if (root.timestamps && root.timestamps.length === totalLen && Number(root.timestamps[idx]) > 0) {
+      return Number(root.timestamps[idx])
+    }
+    var intervalMins = root.intervalMinutes > 0 ? root.intervalMinutes : (totalLen > 48 ? 5 : 60)
     var minsAgo = (totalLen - 1 - idx) * intervalMins
     var nowMs = Date.now()
     if (intervalMins === 5) {
       nowMs = Math.floor(nowMs / (5 * 60 * 1000)) * (5 * 60 * 1000)
     }
-    var target = new Date(nowMs - minsAgo * 60 * 1000)
+    return nowMs - minsAgo * 60 * 1000
+  }
+
+  function getThroughputDate(idx) {
+    var tsMs = _timestampForIndex(idx)
+    if (!tsMs) return ""
+    var target = new Date(tsMs)
     var days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
     var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
     return days[target.getDay()] + ", " + months[target.getMonth()] + " " + target.getDate() + ", " + target.getFullYear()
   }
 
   function getThroughputTime(idx) {
-    var totalLen = (root.rxData && root.rxData.length > 0) ? root.rxData.length : 24
-    if (idx < 0 || idx >= totalLen) return ""
-    var intervalMins = (totalLen > 24 || totalLen === 12 || (root.range && String(root.range).indexOf("60s") === -1)) ? 5 : 60
-    var minsAgo = (totalLen - 1 - idx) * intervalMins
-    var nowMs = Date.now()
-    if (intervalMins === 5) {
-      nowMs = Math.floor(nowMs / (5 * 60 * 1000)) * (5 * 60 * 1000)
-    }
-    var target = new Date(nowMs - minsAgo * 60 * 1000)
+    var tsMs = _timestampForIndex(idx)
+    if (!tsMs) return ""
+    var target = new Date(tsMs)
     var h = target.getHours()
     var m = target.getMinutes()
     var ampm = h >= 12 ? "PM" : "AM"
@@ -72,27 +80,39 @@ Item {
     if (h12 === 0) h12 = 12
     var hPad = (h12 < 10 ? "0" : "") + h12
     var mPad = (m < 10 ? "0" : "") + m
+    var minsAgo = Math.max(0, Math.round((Date.now() - tsMs) / 60000))
     var hours = Math.floor(minsAgo / 60)
     var remMins = minsAgo % 60
-    var rel = minsAgo === 0 ? "Now" : (minsAgo < 60 ? (minsAgo + "m ago") : (remMins === 0 ? (hours + "h ago") : (hours + "h " + remMins + "m ago")))
+    var rel = minsAgo <= 2 ? "Now" : (minsAgo < 60 ? (minsAgo + "m ago") : (remMins === 0 ? (hours + "h ago") : (hours + "h " + remMins + "m ago")))
     return hPad + ":" + mPad + " " + ampm + " (" + rel + ")"
   }
 
   function refreshSparkline() {
     var res = null
+    var rUse = root.activeRange
     if (root.throughputData) {
       var rx = root.throughputData.rx || []
       var tx = root.throughputData.tx || []
+      var ts = root.throughputData.timestamps || []
       if (rx.length === 0) {
         if (root.throughputData.sites) {
           res = Model.getFleetThroughput24h(root.throughputData)
         } else {
-          var baseRx = root.throughputData.rxRate || 45.0
-          var baseTx = root.throughputData.txRate || 12.0
-          res = Model.getSiteThroughput24h({ rxRate: baseRx, txRate: baseTx })
+          var curRxEmpty = root.throughputData.currentRx !== undefined ? Number(root.throughputData.currentRx) : Number(root.throughputData.rxRate || 0)
+          var curTxEmpty = root.throughputData.currentTx !== undefined ? Number(root.throughputData.currentTx) : Number(root.throughputData.txRate || 0)
+          res = {
+            rx: [],
+            tx: [],
+            timestamps: [],
+            intervalMinutes: Number(root.throughputData.intervalMinutes) || 5,
+            currentRx: Math.round(curRxEmpty * 100) / 100,
+            currentTx: Math.round(curTxEmpty * 100) / 100,
+            peakRx: Math.round(curRxEmpty * 100) / 100,
+            peakTx: Math.round(curTxEmpty * 100) / 100
+          }
         }
       } else {
-        var rNorm = String(root.range || "24h").toLowerCase()
+        var rNorm = String(rUse || "24h").toLowerCase()
         var hours = 24
         if (rNorm.indexOf("12") !== -1) hours = 12
         else if (rNorm.indexOf("6") !== -1) hours = 6
@@ -100,16 +120,21 @@ Item {
 
         var rxUse = rx
         var txUse = tx
+        var tsUse = ts
         if (hours < 24 && rx.length > 2) {
           var targetLen = Math.max(2, Math.round(rx.length * (hours / 24)))
-          rxUse = rx.slice(Math.max(0, rx.length - targetLen))
+          var startIdx = Math.max(0, rx.length - targetLen)
+          rxUse = rx.slice(startIdx)
           if (tx.length === rx.length) {
-            txUse = tx.slice(Math.max(0, tx.length - targetLen))
+            txUse = tx.slice(startIdx)
+          }
+          if (ts.length === rx.length) {
+            tsUse = ts.slice(startIdx)
           }
         }
 
-        var curRx = root.throughputData.currentRx !== undefined ? root.throughputData.currentRx : (root.throughputData.rxRate || (rxUse.length > 0 ? rxUse[rxUse.length - 1] : 0))
-        var curTx = root.throughputData.currentTx !== undefined ? root.throughputData.currentTx : (root.throughputData.txRate || (txUse.length > 0 ? txUse[txUse.length - 1] : 0))
+        var curRx = root.throughputData.currentRx !== undefined ? root.throughputData.currentRx : (root.throughputData.rxRate !== undefined ? root.throughputData.rxRate : (rxUse.length > 0 ? rxUse[rxUse.length - 1] : 0))
+        var curTx = root.throughputData.currentTx !== undefined ? root.throughputData.currentTx : (root.throughputData.txRate !== undefined ? root.throughputData.txRate : (txUse.length > 0 ? txUse[txUse.length - 1] : 0))
         var pRx = 0.0
         var pTx = 0.0
         for (var k = 0; k < rxUse.length; k++) {
@@ -119,19 +144,23 @@ Item {
         res = {
           rx: rxUse,
           tx: txUse,
+          timestamps: tsUse,
+          intervalMinutes: Number(root.throughputData.intervalMinutes) || (rx.length > 48 ? 5 : 60),
           currentRx: Math.round(curRx * 100) / 100,
           currentTx: Math.round(curTx * 100) / 100,
-          peakRx: Math.round(pRx * 10) / 10,
-          peakTx: Math.round(pTx * 10) / 10
+          peakRx: Math.round(pRx * 100) / 100,
+          peakTx: Math.round(pTx * 100) / 100
         }
       }
     } else if (root.site) {
-      res = Model.getSiteWanSparkline(root.site, root.range)
+      res = Model.getSiteWanSparkline(root.site, rUse)
     }
 
     if (res) {
       root.rxData = res.rx || []
       root.txData = res.tx || []
+      root.timestamps = res.timestamps || []
+      root.intervalMinutes = Number(res.intervalMinutes) || 5
       root.currentRx = res.currentRx || 0.0
       root.currentTx = res.currentTx || 0.0
       root.peakRx = res.peakRx || 0.0
@@ -142,17 +171,13 @@ Item {
 
   onSiteChanged: refreshSparkline()
   onThroughputDataChanged: refreshSparkline()
-  onRangeChanged: refreshSparkline()
+  onRangeChanged: {
+    _localRange = ""
+    refreshSparkline()
+  }
+  onActiveRangeChanged: refreshSparkline()
 
   Component.onCompleted: refreshSparkline()
-
-  // Real-time jitter tick kept inactive since sparklines show genuine 24h historical telemetry
-  Timer {
-    id: rollingTick
-    interval: 1000
-    running: false
-    repeat: true
-  }
 
   ColumnLayout {
     anchors.fill: parent
@@ -171,7 +196,7 @@ Item {
         Text {
           textFormat: Text.PlainText;
           text: {
-            var r = String(root.range || "24h").toLowerCase()
+            var r = String(root.activeRange || "24h").toLowerCase()
             if (r.indexOf("12") !== -1) return "12-HOUR WAN THROUGHPUT"
             if (r.indexOf("6") !== -1) return "6-HOUR WAN THROUGHPUT"
             if (r.indexOf("1") !== -1 && r.indexOf("12") === -1 && r.indexOf("24") === -1) return "1-HOUR WAN THROUGHPUT"
@@ -181,9 +206,9 @@ Item {
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption - 1
           font.bold: true
+          elide: Text.ElideRight
+          Layout.fillWidth: true
         }
-
-        Item { Layout.fillWidth: true }
 
         // Rate badges
         RowLayout {
@@ -216,7 +241,7 @@ Item {
             delegate: Rectangle {
               required property string modelData
               readonly property bool isSelected: {
-                var cur = String(root.range || "24h").toLowerCase()
+                var cur = String(root.activeRange || "24h").toLowerCase()
                 if (modelData === "24h") return cur.indexOf("24") !== -1
                 if (modelData === "12h") return cur.indexOf("12") !== -1
                 if (modelData === "6h") return cur.indexOf("6") !== -1
@@ -248,7 +273,7 @@ Item {
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
                   var fullRange = (modelData === "24h") ? "24 hours" : ((modelData === "12h") ? "12 hours" : ((modelData === "6h") ? "6 hours" : "1 hour"))
-                  root.range = fullRange
+                  root._localRange = fullRange
                   root.rangeSelected(fullRange)
                 }
               }
@@ -264,8 +289,9 @@ Item {
           Item {
             visible: false
             Text {
+              textFormat: Text.PlainText
               id: rangeText
-              text: root.range || "24h"
+              text: root.activeRange || "24h"
             }
           }
         }
@@ -273,10 +299,14 @@ Item {
 
       Text {
         textFormat: Text.PlainText;
-        text: "5m intervals · Peak: " + root.peakRx.toFixed(1) + " Mbps DL / " + root.peakTx.toFixed(1) + " Mbps UL"
+        text: (root.rxData && root.rxData.length >= 2)
+          ? (root.intervalMinutes + "m intervals · Peak: " + Model.formatRate(root.peakRx) + "bps DL / " + Model.formatRate(root.peakTx) + "bps UL")
+          : "Live rate only · 24h WAN history unavailable"
         color: root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption - 2
+        elide: Text.ElideRight
+        Layout.fillWidth: true
       }
     }
 
@@ -342,23 +372,39 @@ Item {
 
           var rx = root.rxData || []
           var tx = root.txData || []
-          if (rx.length < 2) return
+          if (rx.length < 2) {
+            if (!root.compact) {
+              ctx.strokeStyle = root.outline
+              ctx.lineWidth = 0.5
+              ctx.setLineDash([3, 3])
+              ctx.beginPath()
+              ctx.moveTo(8, h / 2)
+              ctx.lineTo(w - 8, h / 2)
+              ctx.stroke()
+              ctx.setLineDash([])
+              ctx.fillStyle = root.dim
+              ctx.font = "9px " + root.fontFamily
+              ctx.textAlign = "center"
+              ctx.fillText("No WAN history available", w / 2, h / 2 - 4)
+              ctx.textAlign = "left"
+            }
+            return
+          }
 
           if (!root.compact) {
-            var leftPad = 32
+            var maxVal = Model.computeNiceChartMax(root.peakRx, root.peakTx)
+            ctx.font = "8px " + root.fontFamily
+            var topLbl = Model.formatRate(maxVal)
+            var leftPad = Math.max(34, Math.min(54, Math.ceil(ctx.measureText(topLbl).width) + 10))
+            if (Math.abs(root.chartLeftPad - leftPad) > 1) root.chartLeftPad = leftPad
             var botPad = 14
             var topPad = 6
-            var chartW = w - leftPad - 10
+            var chartW = Math.max(20, w - leftPad - 10)
             var chartH = Math.max(16, h - botPad - topPad)
-
-            var maxVal = Math.max(40, Math.ceil(root.peakRx / 20) * 20)
-            if (maxVal < 60 && maxVal > 40) maxVal = 60
-            if (maxVal > 80 && maxVal < 100) maxVal = 100
 
             // Grid lines & Y-axis labels
             ctx.strokeStyle = root.outline
             ctx.fillStyle = root.dim
-            ctx.font = "8px " + root.fontFamily
             ctx.lineWidth = 0.5
             var stepVal = maxVal / 4
             for (var g = 0; g <= 4; g++) {
@@ -367,12 +413,13 @@ Item {
               ctx.moveTo(leftPad, gy)
               ctx.lineTo(w - 10, gy)
               ctx.stroke()
-              var lblVal = Math.round(maxVal - g * stepVal)
-              ctx.fillText(lblVal + "M", 2, gy + 3)
+              var lblVal = Math.max(0, maxVal - g * stepVal)
+              var lblStr = g === 4 ? "0" : Model.formatRate(lblVal)
+              ctx.fillText(lblStr, 2, gy + 3)
             }
 
             // X-axis time labels (24 hours matching Overview tab)
-            var rNorm = String(root.range || "24h").toLowerCase()
+            var rNorm = String(root.activeRange || "24h").toLowerCase()
             var timeLabels = (rNorm.indexOf("12") !== -1)
               ? ["12h ago", "9h", "6h", "3h", "Now"]
               : ((rNorm.indexOf("6") !== -1)
@@ -390,7 +437,7 @@ Item {
             var step = chartW / (rx.length - 1)
             for (var i = 0; i < rx.length; i++) {
               var px = leftPad + i * step
-              var py = topPad + chartH - (rx[i] / maxVal) * chartH
+              var py = topPad + chartH - Math.min(1.0, (rx[i] / maxVal)) * chartH
               if (i === 0) ctx.moveTo(px, py)
               else ctx.lineTo(px, py)
             }
@@ -413,7 +460,7 @@ Item {
               ctx.beginPath()
               for (var j = 0; j < tx.length; j++) {
                 var txX = leftPad + j * step
-                var txY = topPad + chartH - (tx[j] / maxVal) * chartH
+                var txY = topPad + chartH - Math.min(1.0, (tx[j] / maxVal)) * chartH
                 if (j === 0) ctx.moveTo(txX, txY)
                 else ctx.lineTo(txX, txY)
               }
@@ -425,8 +472,8 @@ Item {
             // Vertical scrub line and highlight dots on hover
             if (root.hoverIndex >= 0 && root.hoverIndex < rx.length) {
               var hx = leftPad + root.hoverIndex * step
-              var hrxY = topPad + chartH - (rx[root.hoverIndex] / maxVal) * chartH
-              var htxY = topPad + chartH - (tx[root.hoverIndex] / maxVal) * chartH
+              var hrxY = topPad + chartH - Math.min(1.0, (rx[root.hoverIndex] / maxVal)) * chartH
+              var htxY = topPad + chartH - Math.min(1.0, ((tx[root.hoverIndex] || 0) / maxVal)) * chartH
 
               ctx.save()
               ctx.beginPath()
@@ -462,8 +509,8 @@ Item {
             }
           } else {
             // Compact Mode
-            var maxV = Math.max(1.0, root.peakRx * 1.15)
-            if (maxV <= 0) maxV = 1.0
+            var maxV = Math.max(0.1, Math.max(root.peakRx, root.peakTx) * 1.15)
+            if (maxV <= 0) maxV = 0.1
 
             var padTop = 2
             var padBottom = 2
@@ -474,7 +521,7 @@ Item {
             ctx.beginPath()
             for (var k = 0; k < rx.length; k++) {
               var x = k * stepX
-              var y = padTop + drawH - (rx[k] / maxV) * drawH
+              var y = padTop + drawH - Math.min(1.0, (rx[k] / maxV)) * drawH
               if (k === 0) ctx.moveTo(x, y)
               else ctx.lineTo(x, y)
             }
@@ -499,7 +546,7 @@ Item {
               ctx.beginPath()
               for (var l = 0; l < tx.length; l++) {
                 var txCompactX = l * stepX
-                var txCompactY = padTop + drawH - (tx[l] / maxV) * drawH
+                var txCompactY = padTop + drawH - Math.min(1.0, (tx[l] / maxV)) * drawH
                 if (l === 0) ctx.moveTo(txCompactX, txCompactY)
                 else ctx.lineTo(txCompactX, txCompactY)
               }
@@ -510,7 +557,7 @@ Item {
 
             if (root.hoverIndex >= 0 && root.hoverIndex < rx.length) {
               var compactHx = root.hoverIndex * stepX
-              var compactHy = padTop + drawH - (rx[root.hoverIndex] / maxV) * drawH
+              var compactHy = padTop + drawH - Math.min(1.0, (rx[root.hoverIndex] / maxV)) * drawH
               ctx.save()
               ctx.strokeStyle = Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.6)
               ctx.lineWidth = 1
@@ -527,10 +574,12 @@ Item {
               ctx.fill()
             }
 
-            ctx.fillStyle = root.dim
-            ctx.font = "7px " + root.fontFamily
-            ctx.fillText("24h ago", 2, h - 2)
-            ctx.fillText("Now", w - 16, h - 2)
+            if (h >= 34) {
+              ctx.fillStyle = root.dim
+              ctx.font = "7px " + root.fontFamily
+              ctx.fillText(root.activeRange, 2, h - 2)
+              ctx.fillText("Now", w - 16, h - 2)
+            }
           }
         }
       }
@@ -543,7 +592,7 @@ Item {
 
         onPositionChanged: function(mouse) {
           if (root.interactive && root.rxData.length > 1) {
-            var leftPad = root.compact ? 0 : 32
+            var leftPad = root.compact ? 0 : root.chartLeftPad
             var rightPad = root.compact ? 0 : 10
             var chartW = sparkCanvas.width - leftPad - rightPad
             if (chartW <= 0) return
@@ -646,7 +695,7 @@ Item {
               }
               Text {
                 textFormat: Text.PlainText;
-                text: (root.rxData[root.hoverIndex] !== undefined ? root.rxData[root.hoverIndex].toFixed(1) : "0.0") + " Mbps"
+                text: Model.formatRate(root.rxData[root.hoverIndex] || 0) + "bps"
                 color: root.downloadColor
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption - 2
@@ -672,7 +721,7 @@ Item {
               }
               Text {
                 textFormat: Text.PlainText;
-                text: (root.txData[root.hoverIndex] !== undefined ? root.txData[root.hoverIndex].toFixed(1) : "0.0") + " Mbps"
+                text: Model.formatRate(root.txData[root.hoverIndex] || 0) + "bps"
                 color: root.uploadColor
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption - 2

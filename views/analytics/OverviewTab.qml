@@ -29,6 +29,8 @@ ColumnLayout {
   property int chartHoverIndex: -1
   property real chartHoverMouseX: 0
   property real chartHoverMouseY: 0
+  property real chartLeftPad: 38
+  readonly property var activeThroughput: getActiveThroughput()
 
   function isSiteSelected(site) {
     if (!site) return false
@@ -72,23 +74,10 @@ ColumnLayout {
     if (typeof Model !== "undefined" && typeof Model.getSiteThroughput24h === "function") {
       return Model.getSiteThroughput24h(site)
     }
-    if (site && site.wanHistory24h && site.wanHistory24h.rx && site.wanHistory24h.rx.length >= 24) {
-      return { rx: site.wanHistory24h.rx, tx: site.wanHistory24h.tx || site.wanHistory24h.rx }
+    if (site && site.wanHistory24h && site.wanHistory24h.rx && site.wanHistory24h.rx.length >= 2) {
+      return { rx: site.wanHistory24h.rx, tx: site.wanHistory24h.tx || [], timestamps: site.wanHistory24h.timestamps || [], intervalMinutes: site.wanHistory24h.intervalMinutes || 5 }
     }
-    var isDown = String(site ? site.status : "") === "down"
-    if (isDown) return { rx: Array(24).fill(0), tx: Array(24).fill(0) }
-    var baseClients = (site && site.clientCount) ? site.clientCount : 10
-    var curRx = (site && site.rxRate !== undefined) ? site.rxRate : (baseClients * 1.35)
-    var curTx = (site && site.txRate !== undefined) ? site.txRate : (curRx * 0.28)
-    var rx = [], tx = []
-    for (var i = 0; i < 24; i++) {
-      var factor = 0.5 + 0.4 * Math.sin((i / 23) * Math.PI * 2)
-      rx.push(Math.round(curRx * factor * 10) / 10)
-      tx.push(Math.round(curTx * factor * 10) / 10)
-    }
-    rx[23] = Math.round(curRx * 10) / 10
-    tx[23] = Math.round(curTx * 10) / 10
-    return { rx: rx, tx: tx }
+    return { rx: [], tx: [], timestamps: [], intervalMinutes: 5 }
   }
 
   function getActiveThroughput() {
@@ -102,12 +91,34 @@ ColumnLayout {
 
     var activeSites = selectedSites.length > 0 ? selectedSites : allSites
     var profiles = []
-    var maxLen = 24
+    var maxLen = 0
+    var refTimestamps = []
+    var refInterval = 5
     for (var s = 0; s < activeSites.length; s++) {
       var prof = getSiteThroughput(activeSites[s])
-      profiles.push(prof)
-      if (prof && prof.rx && prof.rx.length > maxLen) {
-        maxLen = prof.rx.length
+      if (prof && prof.rx && prof.rx.length > 0) {
+        profiles.push(prof)
+        if (prof.rx.length > maxLen) {
+          maxLen = prof.rx.length
+          refInterval = prof.intervalMinutes || (prof.rx.length > 48 ? 5 : 60)
+        }
+        if (prof.timestamps && prof.timestamps.length > refTimestamps.length) {
+          refTimestamps = prof.timestamps
+        }
+      }
+    }
+
+    if (maxLen === 0) {
+      return {
+        rx: [],
+        tx: [],
+        timestamps: [],
+        intervalMinutes: 5,
+        peakRx: 0,
+        peakTx: 0,
+        activeSites: activeSites,
+        isFiltered: (selectedSites.length > 0),
+        totalLen: 0
       }
     }
 
@@ -119,11 +130,13 @@ ColumnLayout {
     }
 
     for (var p = 0; p < profiles.length; p++) {
-      var pRx = (profiles[p] && profiles[p].rx) ? profiles[p].rx : []
-      var pTx = (profiles[p] && profiles[p].tx) ? profiles[p].tx : []
-      for (var i = 0; i < maxLen; i++) {
-        if (pRx[i] !== undefined) totalRx[i] = Math.round((totalRx[i] + pRx[i]) * 10) / 10
-        if (pTx[i] !== undefined) totalTx[i] = Math.round((totalTx[i] + pTx[i]) * 10) / 10
+      var pRx = profiles[p].rx || []
+      var pTx = profiles[p].tx || []
+      var offset = maxLen - pRx.length
+      for (var i = 0; i < pRx.length; i++) {
+        var dst = offset + i
+        totalRx[dst] = Math.round((totalRx[dst] + pRx[i]) * 100) / 100
+        if (pTx[i] !== undefined) totalTx[dst] = Math.round((totalTx[dst] + pTx[i]) * 100) / 100
       }
     }
 
@@ -137,6 +150,8 @@ ColumnLayout {
     return {
       rx: totalRx,
       tx: totalTx,
+      timestamps: refTimestamps.length === maxLen ? refTimestamps : [],
+      intervalMinutes: refInterval,
       peakRx: peakRx,
       peakTx: peakTx,
       activeSites: activeSites,
@@ -145,33 +160,35 @@ ColumnLayout {
     }
   }
 
-  function getThroughputDate(idx) {
-    var tp = getActiveThroughput()
-    var totalLen = (tp && tp.rx && tp.rx.length > 0) ? tp.rx.length : 24
-    if (idx < 0 || idx >= totalLen) return ""
-    var intervalMins = totalLen > 24 ? 5 : 60
+  function _timestampForIndex(idx) {
+    var tp = root.activeThroughput
+    var totalLen = (tp && tp.rx && tp.rx.length > 0) ? tp.rx.length : 0
+    if (idx < 0 || idx >= totalLen) return 0
+    if (tp.timestamps && tp.timestamps.length === totalLen && Number(tp.timestamps[idx]) > 0) {
+      return Number(tp.timestamps[idx])
+    }
+    var intervalMins = tp.intervalMinutes || (totalLen > 48 ? 5 : 60)
     var minsAgo = (totalLen - 1 - idx) * intervalMins
     var nowMs = Date.now()
     if (intervalMins === 5) {
       nowMs = Math.floor(nowMs / (5 * 60 * 1000)) * (5 * 60 * 1000)
     }
-    var target = new Date(nowMs - minsAgo * 60 * 1000)
+    return nowMs - minsAgo * 60 * 1000
+  }
+
+  function getThroughputDate(idx) {
+    var tsMs = _timestampForIndex(idx)
+    if (!tsMs) return ""
+    var target = new Date(tsMs)
     var days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
     var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
     return days[target.getDay()] + ", " + months[target.getMonth()] + " " + target.getDate() + ", " + target.getFullYear()
   }
 
   function getThroughputTime(idx) {
-    var tp = getActiveThroughput()
-    var totalLen = (tp && tp.rx && tp.rx.length > 0) ? tp.rx.length : 24
-    if (idx < 0 || idx >= totalLen) return ""
-    var intervalMins = totalLen > 24 ? 5 : 60
-    var minsAgo = (totalLen - 1 - idx) * intervalMins
-    var nowMs = Date.now()
-    if (intervalMins === 5) {
-      nowMs = Math.floor(nowMs / (5 * 60 * 1000)) * (5 * 60 * 1000)
-    }
-    var target = new Date(nowMs - minsAgo * 60 * 1000)
+    var tsMs = _timestampForIndex(idx)
+    if (!tsMs) return ""
+    var target = new Date(tsMs)
     var h = target.getHours()
     var m = target.getMinutes()
     var ampm = h >= 12 ? "PM" : "AM"
@@ -179,9 +196,10 @@ ColumnLayout {
     if (h12 === 0) h12 = 12
     var hPad = (h12 < 10 ? "0" : "") + h12
     var mPad = (m < 10 ? "0" : "") + m
+    var minsAgo = Math.max(0, Math.round((Date.now() - tsMs) / 60000))
     var hours = Math.floor(minsAgo / 60)
     var remMins = minsAgo % 60
-    var rel = minsAgo === 0 ? "Now" : (minsAgo < 60 ? (minsAgo + "m ago") : (remMins === 0 ? (hours + "h ago") : (hours + "h " + remMins + "m ago")))
+    var rel = minsAgo <= 2 ? "Now" : (minsAgo < 60 ? (minsAgo + "m ago") : (remMins === 0 ? (hours + "h ago") : (hours + "h " + remMins + "m ago")))
     return hPad + ":" + mPad + " " + ampm + " (" + rel + ")"
   }
 
@@ -223,9 +241,9 @@ ColumnLayout {
 
           StatBlock {
             label: "SITES OPERATIONAL"
-            value: String(root.fleetData && root.fleetData.sites ? root.fleetData.sites.filter(function(s) { return s.status === "online" || s.online !== false; }).length : 0) + "/" + String(root.fleetData && root.fleetData.sites ? root.fleetData.sites.length : 0)
-            subvalue: (root.fleetData && root.fleetData.sites && root.fleetData.sites.some(function(s) { return s.status === "down"; })) ? "Sites offline" : "All gateways online"
-            valColor: (root.fleetData && root.fleetData.sites && root.fleetData.sites.some(function(s) { return s.status === "down"; })) ? root.urgent : root.healthy
+            value: String(root.fleetData && root.fleetData.sites ? root.fleetData.sites.filter(function(s) { return s && s.status !== "down"; }).length : 0) + "/" + String(root.fleetData && root.fleetData.sites ? root.fleetData.sites.length : 0)
+            subvalue: (root.fleetData && root.fleetData.sites && root.fleetData.sites.some(function(s) { return s && s.status === "down"; })) ? "Sites offline" : "All gateways online"
+            valColor: (root.fleetData && root.fleetData.sites && root.fleetData.sites.some(function(s) { return s && s.status === "down"; })) ? root.urgent : root.healthy
             subColor: valColor
             fontFamily: root.fontFamily
             iconText: ""
@@ -250,11 +268,12 @@ ColumnLayout {
             id: wanThroughputCard
             title: "24-HOUR WAN THROUGHPUT"
             subtitle: {
-              var tp = root.getActiveThroughput()
-              var siteNames = tp.activeSites.map(function(s) { return s.name }).join(" · ")
-              if (!siteNames) siteNames = "All Managed Sites"
-              var intervalNote = (tp.rx && tp.rx.length > 24) ? " · 5m intervals" : ""
-              return siteNames + intervalNote + " · Peak: " + tp.peakRx.toFixed(1) + " Mbps DL / " + tp.peakTx.toFixed(1) + " Mbps UL"
+              var tp = root.activeThroughput
+              var names = (tp.activeSites || []).map(function(s) { return s.name })
+              var siteNames = names.length === 0 ? "All Managed Sites" : (names.length <= 3 ? names.join(" · ") : (names.slice(0, 3).join(" · ") + " · +" + (names.length - 3) + " more"))
+              if (!tp.rx || tp.rx.length < 2) return siteNames + " · No 24h WAN history available"
+              var intervalNote = " · " + (tp.intervalMinutes || 5) + "m intervals"
+              return siteNames + intervalNote + " · Peak: " + Model.formatRate(tp.peakRx) + "bps DL / " + Model.formatRate(tp.peakTx) + "bps UL"
             }
             iconText: ""
             titleColor: root.foreground
@@ -292,24 +311,38 @@ ColumnLayout {
                 var h = height
                 if (w <= 50 || h <= 40) return
 
-                var leftPad = 32
+                var tp = root.activeThroughput
+                var rxData = tp.rx || []
+                var txData = tp.tx || []
+                if (rxData.length < 2) {
+                  ctx.strokeStyle = root.isLightTheme ? "#cbd5e1" : "#2a324b"
+                  ctx.lineWidth = 0.5
+                  ctx.setLineDash([4, 4])
+                  ctx.beginPath()
+                  ctx.moveTo(12, h / 2)
+                  ctx.lineTo(w - 12, h / 2)
+                  ctx.stroke()
+                  ctx.setLineDash([])
+                  ctx.fillStyle = root.dim
+                  ctx.font = "11px " + root.fontFamily
+                  ctx.textAlign = "center"
+                  ctx.fillText("No 24-hour WAN throughput history available for selected site(s)", w / 2, h / 2 - 8)
+                  ctx.textAlign = "left"
+                  return
+                }
+
+                var maxVal = Model.computeNiceChartMax(tp.peakRx, tp.peakTx)
+                ctx.font = "8px " + root.fontFamily
+                var topLbl = Model.formatRate(maxVal)
+                var leftPad = Math.max(36, Math.min(56, Math.ceil(ctx.measureText(topLbl).width) + 12))
+                if (Math.abs(root.chartLeftPad - leftPad) > 1) root.chartLeftPad = leftPad
                 var botPad = 18
-                var chartW = w - leftPad - 10
-                var chartH = h - botPad - 8
-
-                var tp = root.getActiveThroughput()
-                var rxData = tp.rx
-                var txData = tp.tx
-                var peakRx = tp.peakRx
-
-                var maxVal = Math.max(40, Math.ceil(peakRx / 20) * 20)
-                if (maxVal < 60 && maxVal > 40) maxVal = 60
-                if (maxVal > 80 && maxVal < 100) maxVal = 100
+                var chartW = Math.max(20, w - leftPad - 10)
+                var chartH = Math.max(20, h - botPad - 8)
 
                 // Grid lines & Y-axis labels
                 ctx.strokeStyle = root.isLightTheme ? "#cbd5e1" : "#2a324b"
                 ctx.fillStyle = root.dim
-                ctx.font = "8px " + root.fontFamily
                 ctx.lineWidth = 0.5
                 var stepVal = maxVal / 4
                 for (var g = 0; g <= 4; g++) {
@@ -318,8 +351,8 @@ ColumnLayout {
                   ctx.moveTo(leftPad, y)
                   ctx.lineTo(w - 10, y)
                   ctx.stroke()
-                  var lblVal = Math.round(maxVal - g * stepVal)
-                  ctx.fillText(lblVal + "M", 2, y + 3)
+                  var lblVal = Math.max(0, maxVal - g * stepVal)
+                  ctx.fillText(g === 4 ? "0" : Model.formatRate(lblVal), 2, y + 3)
                 }
 
                 // X-axis time labels
@@ -334,7 +367,7 @@ ColumnLayout {
                 var step = chartW / (rxData.length - 1)
                 for (var i = 0; i < rxData.length; i++) {
                   var px = leftPad + i * step
-                  var py = 8 + chartH - (rxData[i] / maxVal) * chartH
+                  var py = 8 + chartH - Math.min(1.0, (rxData[i] / maxVal)) * chartH
                   if (i === 0) ctx.moveTo(px, py)
                   else ctx.lineTo(px, py)
                 }
@@ -353,22 +386,24 @@ ColumnLayout {
                 ctx.fill()
 
                 // Draw Upload Curve
-                ctx.beginPath()
-                for (var j = 0; j < txData.length; j++) {
-                  var txX = leftPad + j * step
-                  var txY = 8 + chartH - (txData[j] / maxVal) * chartH
-                  if (j === 0) ctx.moveTo(txX, txY)
-                  else ctx.lineTo(txX, txY)
+                if (txData.length === rxData.length) {
+                  ctx.beginPath()
+                  for (var j = 0; j < txData.length; j++) {
+                    var txX = leftPad + j * step
+                    var txY = 8 + chartH - Math.min(1.0, (txData[j] / maxVal)) * chartH
+                    if (j === 0) ctx.moveTo(txX, txY)
+                    else ctx.lineTo(txX, txY)
+                  }
+                  ctx.strokeStyle = root.healthy
+                  ctx.lineWidth = 1.5
+                  ctx.stroke()
                 }
-                ctx.strokeStyle = root.healthy
-                ctx.lineWidth = 1.5
-                ctx.stroke()
 
                 // Vertical scrub line and highlight dots on hover
                 if (root.chartHoverIndex >= 0 && root.chartHoverIndex < rxData.length) {
                   var hx = leftPad + root.chartHoverIndex * step
-                  var hrxY = 8 + chartH - (rxData[root.chartHoverIndex] / maxVal) * chartH
-                  var htxY = 8 + chartH - (txData[root.chartHoverIndex] / maxVal) * chartH
+                  var hrxY = 8 + chartH - Math.min(1.0, (rxData[root.chartHoverIndex] / maxVal)) * chartH
+                  var htxY = 8 + chartH - Math.min(1.0, ((txData[root.chartHoverIndex] || 0) / maxVal)) * chartH
 
                   ctx.save()
                   ctx.beginPath()
@@ -391,14 +426,16 @@ ColumnLayout {
                   ctx.fill()
 
                   // Upload halo and dot
-                  ctx.beginPath()
-                  ctx.arc(hx, htxY, 5, 0, 2 * Math.PI)
-                  ctx.fillStyle = Qt.rgba(root.healthy.r, root.healthy.g, root.healthy.b, 0.35)
-                  ctx.fill()
-                  ctx.beginPath()
-                  ctx.arc(hx, htxY, 3, 0, 2 * Math.PI)
-                  ctx.fillStyle = root.healthy
-                  ctx.fill()
+                  if (txData.length > root.chartHoverIndex) {
+                    ctx.beginPath()
+                    ctx.arc(hx, htxY, 5, 0, 2 * Math.PI)
+                    ctx.fillStyle = Qt.rgba(root.healthy.r, root.healthy.g, root.healthy.b, 0.35)
+                    ctx.fill()
+                    ctx.beginPath()
+                    ctx.arc(hx, htxY, 3, 0, 2 * Math.PI)
+                    ctx.fillStyle = root.healthy
+                    ctx.fill()
+                  }
                 }
               }
 
@@ -409,12 +446,13 @@ ColumnLayout {
                 cursorShape: Qt.CrossCursor
 
                 onPositionChanged: function(mouse) {
-                  var leftPad = 32
+                  var tp = root.activeThroughput
+                  if (!tp.rx || tp.rx.length < 2) return
+                  var leftPad = root.chartLeftPad
                   var rightPad = 10
                   var chartW = chartCanvas.width - leftPad - rightPad
                   if (chartW <= 0) return
-                  var tp = root.getActiveThroughput()
-                  var maxIdx = (tp.rx && tp.rx.length > 0) ? tp.rx.length - 1 : 23
+                  var maxIdx = tp.rx.length - 1
                   var clampedX = Math.max(leftPad, Math.min(chartCanvas.width - rightPad, mouse.x))
                   var ratio = (clampedX - leftPad) / chartW
                   var idx = Math.max(0, Math.min(maxIdx, Math.round(ratio * maxIdx)))
@@ -515,8 +553,7 @@ ColumnLayout {
                     }
                     Text {
                       textFormat: Text.PlainText;
-                      readonly property var tp: root.getActiveThroughput()
-                      text: (tp.rx[root.chartHoverIndex] !== undefined ? tp.rx[root.chartHoverIndex].toFixed(1) : "0.0") + " Mbps"
+                      text: Model.formatRate((root.activeThroughput.rx && root.activeThroughput.rx[root.chartHoverIndex] !== undefined) ? root.activeThroughput.rx[root.chartHoverIndex] : 0) + "bps"
                       color: root.accent
                       font.family: root.fontFamily
                       font.pixelSize: Style.font.caption - 1
@@ -543,8 +580,7 @@ ColumnLayout {
                     }
                     Text {
                       textFormat: Text.PlainText;
-                      readonly property var tp: root.getActiveThroughput()
-                      text: (tp.tx[root.chartHoverIndex] !== undefined ? tp.tx[root.chartHoverIndex].toFixed(1) : "0.0") + " Mbps"
+                      text: Model.formatRate((root.activeThroughput.tx && root.activeThroughput.tx[root.chartHoverIndex] !== undefined) ? root.activeThroughput.tx[root.chartHoverIndex] : 0) + "bps"
                       color: root.healthy
                       font.family: root.fontFamily
                       font.pixelSize: Style.font.caption - 1
@@ -559,8 +595,7 @@ ColumnLayout {
                     spacing: 4
                     Text {
                       textFormat: Text.PlainText;
-                      readonly property var tp: root.getActiveThroughput()
-                      text: " " + (tp.activeSites.length === 1 ? tp.activeSites[0].name : (tp.activeSites.length + " sites filtered"))
+                      text: " " + (root.activeThroughput.activeSites.length === 1 ? root.activeThroughput.activeSites[0].name : (root.activeThroughput.activeSites.length + " sites filtered"))
                       color: root.dim
                       font.family: root.fontFamily
                       font.pixelSize: Style.font.caption - 3
@@ -655,7 +690,21 @@ ColumnLayout {
                 }
               }
 
-              Text { textFormat: Text.PlainText; text: "6 GHz WiFi 7 (U7 Pro Ready) · Low-Latency Priority Active"; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 2; Layout.fillWidth: true }
+              Text {
+                textFormat: Text.PlainText
+                text: {
+                  var bands = (root.fleetData && root.fleetData.spectrum && root.fleetData.spectrum.bands) ? root.fleetData.spectrum.bands : []
+                  if (bands.length > 0) {
+                    return bands.map(function(b) { return b.band + " (" + b.utilization + "% util)" }).join(" · ")
+                  }
+                  return String(root.fleetData && root.fleetData.sites ? root.fleetData.sites.length : 0) + " managed sites · Live fleet distribution"
+                }
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption - 2
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+              }
             }
           }
         }
@@ -784,7 +833,13 @@ ColumnLayout {
 
               Text {
                 textFormat: Text.PlainText;
-                text: "Cross-subnet mesh routing active · WireGuard encrypted transport"
+                width: parent.width
+                elide: Text.ElideRight
+                text: {
+                  var conns = (root.fleetData && root.fleetData.sdwan && root.fleetData.sdwan.connections) ? root.fleetData.sdwan.connections : []
+                  var base = "Cross-subnet mesh routing active · WireGuard encrypted transport"
+                  return conns.length > 1 ? (conns.length + " active tunnels · " + base) : base
+                }
                 color: root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption - 2
@@ -909,7 +964,7 @@ ColumnLayout {
                       anchors.margins: Style.space(6)
                       spacing: Style.space(3)
 
-                      Row {
+                      RowLayout {
                         width: parent.width
                         spacing: Style.space(6)
 
@@ -917,7 +972,7 @@ ColumnLayout {
                           width: 8
                           height: 8
                           radius: 4
-                          anchors.verticalCenter: parent.verticalCenter
+                          Layout.alignment: Qt.AlignVCenter
                           color: modelData.status === "down" ? root.urgent : (modelData.status === "backup" ? root.backup : root.healthy)
                         }
 
@@ -928,17 +983,18 @@ ColumnLayout {
                           font.family: root.fontFamily
                           font.pixelSize: Style.font.caption
                           font.bold: true
-                          width: parent.width - 150
+                          Layout.fillWidth: true
+                          Layout.minimumWidth: 0
                           elide: Text.ElideRight
-                          anchors.verticalCenter: parent.verticalCenter
+                          Layout.alignment: Qt.AlignVCenter
                         }
 
                         // Filter Pill
                         Rectangle {
-                          height: 16
-                          width: filterBadgeText.implicitWidth + 8
+                          Layout.preferredHeight: 16
+                          Layout.preferredWidth: filterBadgeText.implicitWidth + 8
                           radius: 2
-                          anchors.verticalCenter: parent.verticalCenter
+                          Layout.alignment: Qt.AlignVCenter
                           color: isSelected ? root.accent : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.15)
                           border.width: 1
                           border.color: isSelected ? root.accent : root.outline
@@ -956,10 +1012,10 @@ ColumnLayout {
                         }
 
                         Rectangle {
-                          height: 16
-                          width: statusTextTag.implicitWidth + 8
+                          Layout.preferredHeight: 16
+                          Layout.preferredWidth: statusTextTag.implicitWidth + 8
                           radius: 2
-                          anchors.verticalCenter: parent.verticalCenter
+                          Layout.alignment: Qt.AlignVCenter
                           color: modelData.status === "down" ? Qt.rgba(root.urgent.r, root.urgent.g, root.urgent.b, 0.2) : (modelData.status === "backup" ? Qt.rgba(root.backup.r, root.backup.g, root.backup.b, 0.2) : Qt.rgba(root.healthy.r, root.healthy.g, root.healthy.b, 0.2))
                           Text {
                             textFormat: Text.PlainText;
@@ -998,7 +1054,7 @@ ColumnLayout {
 
                         Text {
                           textFormat: Text.PlainText;
-                          text: " " + (modelData.deviceCount || 0) + " devices" + (modelData.offlineCount > 0 ? " (1 off)" : "")
+                          text: " " + (modelData.deviceCount || 0) + " devices" + (modelData.offlineCount > 0 ? (" (" + modelData.offlineCount + " off)") : "")
                           color: modelData.offlineCount > 0 ? root.urgent : root.foreground
                           font.family: root.fontFamily
                           font.pixelSize: Style.font.caption - 2

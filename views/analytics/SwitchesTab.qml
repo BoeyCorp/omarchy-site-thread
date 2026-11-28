@@ -97,10 +97,12 @@ ColumnLayout {
             // Switch selector toolbar: Site Dropdown (filter) + Switch Dropdown + Filter Pills
             RowLayout {
               Layout.fillWidth: true
-              spacing: Style.space(10)
+              spacing: Style.space(8)
 
               // Site Filter Dropdown (acts as a filter)
               RowLayout {
+                Layout.fillWidth: true
+                Layout.maximumWidth: Style.space(220)
                 spacing: Style.space(6)
 
                 Text {
@@ -113,7 +115,9 @@ ColumnLayout {
                 }
 
                 Rectangle {
-                  Layout.preferredWidth: Style.space(190)
+                  Layout.fillWidth: true
+                  Layout.minimumWidth: Style.space(120)
+                  Layout.preferredWidth: Style.space(170)
                   Layout.preferredHeight: Style.space(26)
                   radius: Style.cornerRadius
                   color: root.isLightTheme ? "#ffffff" : "#1e1e2e"
@@ -143,6 +147,8 @@ ColumnLayout {
 
               // Switch Selector Dropdown
               RowLayout {
+                Layout.fillWidth: true
+                Layout.maximumWidth: Style.space(290)
                 spacing: Style.space(6)
 
                 Text {
@@ -155,7 +161,9 @@ ColumnLayout {
                 }
 
                 Rectangle {
-                  Layout.preferredWidth: Style.space(260)
+                  Layout.fillWidth: true
+                  Layout.minimumWidth: Style.space(150)
+                  Layout.preferredWidth: Style.space(230)
                   Layout.preferredHeight: Style.space(26)
                   radius: Style.cornerRadius
                   color: root.isLightTheme ? "#ffffff" : "#1e1e2e"
@@ -288,7 +296,7 @@ ColumnLayout {
                   Rectangle {
                     height: parent.height
                     radius: 2.5
-                    width: Math.min(parent.width, Math.max(4, parent.width * ((root.currentSwitch && root.currentSwitch.maxPower > 0) ? (root.currentSwitch.totalPower / root.currentSwitch.maxPower) : 0.05)))
+                    width: (root.currentSwitch && root.currentSwitch.totalPower > 0 && root.currentSwitch.maxPower > 0) ? Math.min(parent.width, Math.max(4, parent.width * (root.currentSwitch.totalPower / root.currentSwitch.maxPower))) : 0
                     color: root.accent
                   }
                 }
@@ -422,7 +430,7 @@ ColumnLayout {
               }
 
               Rectangle {
-                visible: tab3View.portsList.length === 0
+                visible: root.portsList.length === 0
                 width: portGridCol.width
                 implicitHeight: Style.space(56)
                 radius: 5
@@ -462,12 +470,12 @@ ColumnLayout {
               RowLayout {
                 width: parent.width
                 spacing: Style.space(8)
-                visible: tab3View.portsList.length > 0
+                visible: root.portsList.length > 0
 
                 // Left Column Header
                 Rectangle {
                   Layout.fillWidth: true
-                  Layout.preferredWidth: Math.floor((portGridCol.width - Style.space(8)) / 2)
+                  Layout.preferredWidth: portGrid.columns === 1 ? portGridCol.width : Math.floor((portGridCol.width - Style.space(8)) / 2)
                   height: Style.space(20)
                   color: "transparent"
 
@@ -545,6 +553,7 @@ ColumnLayout {
 
                 // Right Column Header
                 Rectangle {
+                  visible: portGrid.columns > 1
                   Layout.fillWidth: true
                   Layout.preferredWidth: Math.floor((portGridCol.width - Style.space(8)) / 2)
                   height: Style.space(20)
@@ -623,19 +632,20 @@ ColumnLayout {
                 }
               }
 
-              // 2-Column Port Grid
+              // Responsive 1/2-Column Port Grid
               Grid {
                 id: portGrid
                 width: parent.width
-                columns: 2
+                columns: portGrid.width < Style.space(760) ? 1 : 2 // columns: 2
                 columnSpacing: Style.space(8)
                 rowSpacing: Style.space(2)
 
                 Repeater {
-                  model: tab3View.portsList
+                  model: root.portsList
                   delegate: Rectangle {
                     required property var modelData
-                    width: Math.floor((portGrid.width - portGrid.columnSpacing) / 2)
+                    required property int index
+                    width: portGrid.columns === 1 ? portGrid.width : Math.floor((portGrid.width - portGrid.columnSpacing) / 2)
                     height: Style.space(25)
                     radius: 3
                     color: portRowMouse.containsMouse ? root.cardHover : root.track
@@ -865,8 +875,7 @@ ColumnLayout {
                         Rectangle {
                           z: 20
                           visible: cycleBtnMouse.containsMouse && (modelData.poeMode !== "off" || modelData.poePower > 0)
-                          anchors.bottom: parent.top
-                          anchors.bottomMargin: 4
+                          y: (index < portGrid.columns) ? (parent.height + 4) : (-height - 4)
                           anchors.right: parent.right
                           width: (root.canPowerCycle ? cycleTipText.implicitWidth : cycleTipDisabledText.implicitWidth) + Style.space(12)
                           height: Style.space(20)

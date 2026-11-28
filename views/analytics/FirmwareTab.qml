@@ -19,6 +19,7 @@ ColumnLayout {
   property string updateSiteFilter: "All"
   property string updateSeverityFilter: "All"
   property bool bulkUpdateConfirm: false
+  property bool isLightTheme: false
   property var fleetData: ({})
   property var capabilities: root.fleetData && root.fleetData.capabilities ? root.fleetData.capabilities : null
   readonly property bool canUpgradeFirmware: {
@@ -54,6 +55,28 @@ ColumnLayout {
   spacing: Style.space(8)
 
   readonly property var rawUpdates: root.fleetUpdates || []
+  readonly property var updateSiteOptions: {
+    var total = rawUpdates ? rawUpdates.length : 0
+    var opts = [{ value: "All", label: "All Sites", description: total + " updates total" }]
+    var siteMap = {}
+    for (var i = 0; i < rawUpdates.length; i++) {
+      var sn = rawUpdates[i].siteName || "Default Site"
+      siteMap[sn] = (siteMap[sn] || 0) + 1
+    }
+    if (root.fleetData && root.fleetData.sites) {
+      for (var j = 0; j < root.fleetData.sites.length; j++) {
+        var s = root.fleetData.sites[j]
+        var sName = s && (s.name || s.id) ? (s.name || s.id) : ""
+        if (sName && siteMap[sName] === undefined) siteMap[sName] = 0
+      }
+    }
+    var keys = Object.keys(siteMap).sort()
+    for (var k = 0; k < keys.length; k++) {
+      var c = siteMap[keys[k]]
+      opts.push({ value: keys[k], label: keys[k], description: c + (c === 1 ? " update" : " updates") })
+    }
+    return opts
+  }
   readonly property var filteredUpdates: {
     var list = []
     for (var i = 0; i < rawUpdates.length; i++) {
@@ -197,9 +220,12 @@ ColumnLayout {
         // Metric 1: Pending Updates
         BorderSurface {
           Layout.fillWidth: true
+          Layout.preferredWidth: 1
+          Layout.minimumWidth: 0
           Layout.preferredHeight: Style.space(48)
           color: root.card
           radius: 6
+          clip: true
           borderSpec: Border.flat(root.fleetUpdates.length > 0 ? root.backup : root.healthy, 1)
 
           RowLayout {
@@ -209,9 +235,11 @@ ColumnLayout {
 
             Text { textFormat: Text.PlainText; text: ""; color: root.fleetUpdates.length > 0 ? root.backup : root.healthy; font.family: root.fontFamily; font.pixelSize: Style.font.title }
             ColumnLayout {
+              Layout.fillWidth: true
+              Layout.minimumWidth: 0
               spacing: 1
-              Text { textFormat: Text.PlainText; text: "PENDING UPDATES"; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 2 }
-              Text { textFormat: Text.PlainText; text: String(root.fleetUpdates.length) + " Devices"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.body; font.bold: true }
+              Text { textFormat: Text.PlainText; text: "PENDING UPDATES"; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 2; elide: Text.ElideRight; Layout.fillWidth: true }
+              Text { textFormat: Text.PlainText; text: String(root.fleetUpdates.length) + " Devices"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.body; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
             }
           }
         }
@@ -219,9 +247,12 @@ ColumnLayout {
         // Metric 2: Release Channel
         BorderSurface {
           Layout.fillWidth: true
+          Layout.preferredWidth: 1
+          Layout.minimumWidth: 0
           Layout.preferredHeight: Style.space(48)
           color: root.card
           radius: 6
+          clip: true
           borderSpec: Border.flat(root.outline, 1)
 
           RowLayout {
@@ -231,9 +262,11 @@ ColumnLayout {
 
             Text { textFormat: Text.PlainText; text: ""; color: root.accent; font.family: root.fontFamily; font.pixelSize: Style.font.title }
             ColumnLayout {
+              Layout.fillWidth: true
+              Layout.minimumWidth: 0
               spacing: 1
-              Text { textFormat: Text.PlainText; text: "RELEASE CHANNEL"; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 2 }
-              Text { textFormat: Text.PlainText; text: "Official (GA)"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.body; font.bold: true }
+              Text { textFormat: Text.PlainText; text: "RELEASE CHANNEL"; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 2; elide: Text.ElideRight; Layout.fillWidth: true }
+              Text { textFormat: Text.PlainText; text: (root.fleetUpdates.length > 0 && root.fleetUpdates[0].releaseChannel) ? root.fleetUpdates[0].releaseChannel : "UniFi Official"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.body; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
             }
           }
         }
@@ -241,9 +274,12 @@ ColumnLayout {
         // Metric 3: Automated Backups
         BorderSurface {
           Layout.fillWidth: true
+          Layout.preferredWidth: 1
+          Layout.minimumWidth: 0
           Layout.preferredHeight: Style.space(48)
           color: root.card
           radius: 6
+          clip: true
           borderSpec: Border.flat(root.healthy, 1)
 
           RowLayout {
@@ -253,19 +289,24 @@ ColumnLayout {
 
             Text { textFormat: Text.PlainText; text: ""; color: root.healthy; font.family: root.fontFamily; font.pixelSize: Style.font.title }
             ColumnLayout {
+              Layout.fillWidth: true
+              Layout.minimumWidth: 0
               spacing: 1
-              Text { textFormat: Text.PlainText; text: "CLOUD BACKUPS"; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 2 }
-              Text { textFormat: Text.PlainText; text: String(root.fleetBackups.length) + " Consoles Protected"; color: root.healthy; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall; font.bold: true }
+              Text { textFormat: Text.PlainText; text: "CLOUD BACKUPS"; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 2; elide: Text.ElideRight; Layout.fillWidth: true }
+              Text { textFormat: Text.PlainText; text: String(root.fleetBackups.length) + " Consoles Protected"; color: root.healthy; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
             }
           }
         }
 
-        // Metric 4: Auto-Scheduled Maintenance
+        // Metric 4: Backup Retention / Policy
         BorderSurface {
           Layout.fillWidth: true
+          Layout.preferredWidth: 1
+          Layout.minimumWidth: 0
           Layout.preferredHeight: Style.space(48)
           color: root.card
           radius: 6
+          clip: true
           borderSpec: Border.flat(root.outline, 1)
 
           RowLayout {
@@ -275,9 +316,24 @@ ColumnLayout {
 
             Text { textFormat: Text.PlainText; text: ""; color: root.accent; font.family: root.fontFamily; font.pixelSize: Style.font.title }
             ColumnLayout {
+              Layout.fillWidth: true
+              Layout.minimumWidth: 0
               spacing: 1
-              Text { textFormat: Text.PlainText; text: "MAINTENANCE WINDOW"; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 2 }
-              Text { textFormat: Text.PlainText; text: "Sundays at 03:00"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.caption; font.bold: true }
+              Text { textFormat: Text.PlainText; text: "AUTO-BACKUP POLICY"; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 2; elide: Text.ElideRight; Layout.fillWidth: true }
+              Text {
+                textFormat: Text.PlainText
+                text: {
+                  var autoCount = (root.fleetBackups || []).filter(function(b) { return b && b.autoBackupEnabled }).length
+                  var ret = (root.fleetBackups && root.fleetBackups.length > 0 && root.fleetBackups[0].retentionDays) ? root.fleetBackups[0].retentionDays : 30
+                  return autoCount > 0 ? (autoCount + " Auto · " + ret + "d Retention") : "Manual / Unconfigured"
+                }
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+              }
             }
           }
         }
@@ -286,20 +342,24 @@ ColumnLayout {
       // Bulk Action Banner
       BorderSurface {
         Layout.fillWidth: true
-        implicitHeight: bulkRow.implicitHeight + Style.space(16)
+        implicitHeight: bulkRow.implicitHeight + Style.space(20)
+        Layout.preferredHeight: bulkRow.implicitHeight + Style.space(20)
         color: root.track
         radius: 6
         borderSpec: Border.flat(root.accent, 1)
 
         RowLayout {
           id: bulkRow
-          anchors.fill: parent
-          anchors.margins: Style.space(10)
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          anchors.leftMargin: Style.space(10)
+          anchors.rightMargin: Style.space(10)
           spacing: Style.space(10)
 
           Rectangle {
-            width: Style.space(32)
-            height: Style.space(32)
+            Layout.preferredWidth: Style.space(32)
+            Layout.preferredHeight: Style.space(32)
             radius: 6
             color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.2)
             Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: ""; color: root.accent; font.family: root.fontFamily; font.pixelSize: Style.font.body }
@@ -307,6 +367,7 @@ ColumnLayout {
 
           ColumnLayout {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             spacing: 1
             Text { textFormat: Text.PlainText; text: "FLEET FIRMWARE BATCH DEPLOYMENT"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
             Text {
@@ -324,7 +385,9 @@ ColumnLayout {
           Rectangle {
             readonly property bool hasUpdates: root.fleetUpdates.length > 0
             implicitHeight: Style.space(28)
-            implicitWidth: updateAllBtnText.implicitWidth + Style.space(18)
+            implicitWidth: updateAllBtnRow.implicitWidth + Style.space(18)
+            Layout.preferredHeight: implicitHeight
+            Layout.preferredWidth: implicitWidth
             radius: 4
             opacity: !root.canUpgradeFirmware ? 0.45 : 1.0
             color: !hasUpdates ? root.track : (!root.canUpgradeFirmware ? root.track : (root.bulkUpdateConfirm ? (updateAllMouse.containsMouse ? Qt.lighter(root.urgent, 1.1) : root.urgent) : (updateAllMouse.containsMouse ? Qt.lighter(root.accent, 1.1) : root.accent)))
@@ -332,6 +395,7 @@ ColumnLayout {
             border.color: !hasUpdates ? root.outline : (!root.canUpgradeFirmware ? root.outline : (root.bulkUpdateConfirm ? root.urgent : root.accent))
 
             RowLayout {
+              id: updateAllBtnRow
               anchors.centerIn: parent
               spacing: Style.space(5)
               Text {
@@ -420,8 +484,11 @@ ColumnLayout {
       RowLayout {
         Layout.fillWidth: true
         spacing: Style.space(8)
+        z: 10
 
         SearchField {
+          Layout.fillWidth: true
+          Layout.minimumWidth: Style.space(130)
           placeholderText: "Search by device model, site, or version..."
           text: root.updateSearch
           foreground: root.foreground
@@ -432,6 +499,34 @@ ColumnLayout {
           fontFamily: root.fontFamily
           onTextChanged: root.updateSearch = text
           onCleared: root.updateSearch = ""
+        }
+
+        Rectangle {
+          Layout.preferredWidth: Style.space(160)
+          Layout.preferredHeight: Style.space(28)
+          radius: Style.cornerRadius
+          color: root.isLightTheme ? "#ffffff" : "#1e1e2e"
+          border.width: 1
+          border.color: root.outline
+
+          SearchableDropdown {
+            id: updateSiteDropdown
+            anchors.fill: parent
+            rowHeight: Style.space(28)
+            showLabel: false
+            value: root.updateSiteFilter
+            options: root.updateSiteOptions
+            placeholderText: "Filter site..."
+            emptyText: "No sites match"
+            foreground: root.foreground
+            background: root.isLightTheme ? "#ffffff" : "#1e1e2e"
+            popupBorder: root.accent
+            accent: root.accent
+            fontFamily: root.fontFamily
+            onChanged: function(val) {
+              root.updateSiteFilter = val
+            }
+          }
         }
 
         FilterBar {
@@ -496,15 +591,19 @@ ColumnLayout {
           delegate: BorderSurface {
             required property var modelData
             Layout.fillWidth: true
-            implicitHeight: upRow.implicitHeight + Style.space(16)
+            implicitHeight: upRow.implicitHeight + Style.space(20)
+            Layout.preferredHeight: upRow.implicitHeight + Style.space(20)
             color: root.card
             radius: 6
             borderSpec: Border.flat(modelData.severity === "critical" ? root.urgent : (modelData.severity === "important" ? root.backup : root.accent), 1)
 
             RowLayout {
               id: upRow
-              anchors.fill: parent
-              anchors.margins: Style.space(10)
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              anchors.leftMargin: Style.space(10)
+              anchors.rightMargin: Style.space(10)
               spacing: Style.space(10)
 
               Text { textFormat: Text.PlainText; text: ""; color: modelData.severity === "critical" ? root.urgent : (modelData.severity === "important" ? root.backup : root.accent); font.family: root.fontFamily; font.pixelSize: Style.font.body }
@@ -516,10 +615,12 @@ ColumnLayout {
                 RowLayout {
                   Layout.fillWidth: true
                   spacing: Style.space(6)
-                  Text { textFormat: Text.PlainText; text: modelData.name + " (" + modelData.model + ")"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall; font.bold: true }
+                  Text { textFormat: Text.PlainText; text: modelData.name + " (" + modelData.model + ")"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 0 }
                   Rectangle {
                     implicitHeight: Style.space(16)
                     implicitWidth: upSiteText.implicitWidth + Style.space(8)
+                    Layout.preferredHeight: implicitHeight
+                    Layout.preferredWidth: implicitWidth
                     radius: 3
                     color: root.track
                     Text { textFormat: Text.PlainText; id: upSiteText; anchors.centerIn: parent; text: modelData.siteName; color: root.dim; font.family: root.fontFamily; font.pixelSize: 8 }
@@ -527,6 +628,8 @@ ColumnLayout {
                   Rectangle {
                     implicitHeight: Style.space(16)
                     implicitWidth: sevText.implicitWidth + Style.space(8)
+                    Layout.preferredHeight: implicitHeight
+                    Layout.preferredWidth: implicitWidth
                     radius: 3
                     color: (modelData.upgrading || modelData.status === "upgrading") ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.2) : (modelData.severity === "critical" ? Qt.rgba(root.urgent.r, root.urgent.g, root.urgent.b, 0.2) : (modelData.severity === "important" ? Qt.rgba(root.backup.r, root.backup.g, root.backup.b, 0.2) : Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.2)))
                     Text {
@@ -540,7 +643,6 @@ ColumnLayout {
                       font.bold: true
                     }
                   }
-                  Item { Layout.fillWidth: true }
                 }
 
                 Text {
@@ -569,7 +671,9 @@ ColumnLayout {
               Rectangle {
                 id: updateBtnRect
                 implicitHeight: Style.space(26)
-                implicitWidth: upBtnText.implicitWidth + Style.space(16)
+                implicitWidth: upBtnRow.implicitWidth + Style.space(16)
+                Layout.preferredHeight: implicitHeight
+                Layout.preferredWidth: implicitWidth
                 radius: 4
                 property bool isPending: Boolean(modelData.upgrading || modelData.status === "upgrading")
                 opacity: !root.canUpgradeFirmware ? 0.45 : 1.0
@@ -578,6 +682,7 @@ ColumnLayout {
                 border.color: !root.canUpgradeFirmware ? root.outline : root.accent
 
                 RowLayout {
+                  id: upBtnRow
                   anchors.centerIn: parent
                   spacing: Style.space(4)
                   Text {
@@ -632,23 +737,50 @@ ColumnLayout {
         font.bold: true
       }
 
-      RowLayout {
+      BorderSurface {
+        visible: !root.fleetBackups || root.fleetBackups.length === 0
         Layout.fillWidth: true
-        spacing: Style.space(8)
+        implicitHeight: Style.space(48)
+        color: root.card
+        radius: 6
+        borderSpec: Border.flat(root.outline, 1)
+        Text {
+          textFormat: Text.PlainText
+          anchors.centerIn: parent
+          text: "No cloud console backups reported for this account"
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+      }
+
+      GridLayout {
+        id: backupsGrid
+        visible: root.fleetBackups && root.fleetBackups.length > 0
+        Layout.fillWidth: true
+        columns: Math.max(1, Math.min(3, Math.floor(Math.max(1, tab6ContentCol.width) / Style.space(260))))
+        columnSpacing: Style.space(8)
+        rowSpacing: Style.space(8)
 
         Repeater {
           model: root.fleetBackups
           delegate: BorderSurface {
             required property var modelData
             Layout.fillWidth: true
-            implicitHeight: bkCol.implicitHeight + Style.space(16)
+            Layout.preferredWidth: 1
+            Layout.minimumWidth: 0
+            implicitHeight: bkCol.implicitHeight + Style.space(20)
+            Layout.preferredHeight: bkCol.implicitHeight + Style.space(20)
             color: root.card
             radius: 6
+            clip: true
             borderSpec: Border.flat(modelData.status === "healthy" ? root.healthy : root.backup, 1)
 
             ColumnLayout {
               id: bkCol
-              anchors.fill: parent
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
               anchors.margins: Style.space(10)
               spacing: Style.space(6)
 
@@ -656,10 +788,12 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Style.space(6)
                 Text { textFormat: Text.PlainText; text: ""; color: root.healthy; font.family: root.fontFamily; font.pixelSize: Style.font.body }
-                Text { textFormat: Text.PlainText; text: modelData.consoleName; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+                Text { textFormat: Text.PlainText; text: modelData.consoleName; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 0 }
                 Rectangle {
                   implicitHeight: Style.space(16)
                   implicitWidth: bkStatusText.implicitWidth + Style.space(8)
+                  Layout.preferredHeight: implicitHeight
+                  Layout.preferredWidth: implicitWidth
                   radius: 3
                   color: modelData.status === "healthy" ? Qt.rgba(root.healthy.r, root.healthy.g, root.healthy.b, 0.2) : Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.2)
                   Text {
@@ -675,8 +809,8 @@ ColumnLayout {
                 }
               }
 
-              Text { textFormat: Text.PlainText; text: modelData.siteName + " · UniFi OS " + modelData.unifiOsVersion; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 1 }
-              Text { textFormat: Text.PlainText; text: "Last Backup: " + modelData.lastBackup + " (" + modelData.sizeText + ")"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.caption; font.bold: true }
+              Text { textFormat: Text.PlainText; text: modelData.siteName + " · UniFi OS " + modelData.unifiOsVersion; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption - 1; elide: Text.ElideRight; Layout.fillWidth: true }
+              Text { textFormat: Text.PlainText; text: "Last Backup: " + modelData.lastBackup + " (" + modelData.sizeText + ")"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.caption; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
 
               RowLayout {
                 Layout.fillWidth: true
@@ -685,7 +819,9 @@ ColumnLayout {
                 Rectangle {
                   id: createBkBtnRect
                   implicitHeight: Style.space(26)
-                  implicitWidth: createBkText.implicitWidth + Style.space(18)
+                  implicitWidth: createBkBtnRow.implicitWidth + Style.space(18)
+                  Layout.preferredHeight: implicitHeight
+                  Layout.preferredWidth: implicitWidth
                   radius: 4
                   property bool isPending: modelData.status === "in_progress"
                   color: createBkBtnRect.isPending ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.15) : (createBkMouse.containsMouse ? root.healthy : Qt.rgba(root.healthy.r, root.healthy.g, root.healthy.b, 0.15))
@@ -693,6 +829,7 @@ ColumnLayout {
                   border.color: createBkBtnRect.isPending ? root.accent : root.healthy
 
                   RowLayout {
+                    id: createBkBtnRow
                     anchors.centerIn: parent
                     spacing: Style.space(5)
                     Text {
@@ -756,7 +893,8 @@ ColumnLayout {
           delegate: BorderSurface {
             required property var modelData
             Layout.fillWidth: true
-            implicitHeight: opHistCol.implicitHeight + Style.space(16)
+            implicitHeight: opHistCol.implicitHeight + Style.space(20)
+            Layout.preferredHeight: opHistCol.implicitHeight + Style.space(20)
             color: root.card
             radius: 6
             borderSpec: Border.flat(
@@ -767,7 +905,9 @@ ColumnLayout {
 
             ColumnLayout {
               id: opHistCol
-              anchors.fill: parent
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
               anchors.margins: Style.space(10)
               spacing: Style.space(4)
 

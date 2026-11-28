@@ -22,6 +22,7 @@ Column {
   property bool isLightTheme: false
   property int activeTab: 0
   property string sitesSubView: "sites"
+  property string wanTimeRange: "24 hours"
 
   property color foreground: (Color.foreground || "#D8DEE9")
   property color dim: (Color.dim || Qt.darker(foreground, 1.35))
@@ -55,8 +56,8 @@ Column {
 
               StatBlock {
                 label: "SITES"
-                value: String(root.fleetData.sites ? root.fleetData.sites.length : 1)
-                subvalue: root.siteDownCount > 0 ? (root.siteDownCount + " Down") : "All Healthy"
+                value: String(root.fleetData.sites ? root.fleetData.sites.length : 0)
+                subvalue: root.siteDownCount > 0 ? (root.siteDownCount + " Down") : ((root.fleetData.sites && root.fleetData.sites.length > 0) ? "All Healthy" : "No Sites")
                 iconText: "\uf132"
                 valColor: root.foreground
                 subColor: root.siteDownCount > 0 ? root.urgent : root.healthy
@@ -68,7 +69,7 @@ Column {
 
               StatBlock {
                 label: "GATEWAYS"
-                value: String(root.fleetData.network && root.fleetData.network.gatewaysCount ? root.fleetData.network.gatewaysCount : (root.fleetData.sites ? root.fleetData.sites.length : 1))
+                value: String(root.fleetData.network && root.fleetData.network.gatewaysCount !== undefined ? root.fleetData.network.gatewaysCount : (root.fleetData.sites ? root.fleetData.sites.length : 0))
                 subvalue: root.siteBackupCount > 0 ? (root.siteBackupCount + " Backup WAN") : "WAN Normal"
                 iconText: "\uf0e8"
                 valColor: root.foreground
@@ -125,10 +126,11 @@ Column {
                 WanSparkline {
                   id: fleetWanSparkline
                   Layout.fillWidth: true
-                  throughputData: (root.fleetData && root.fleetData.fleetThroughput) ? Model.getFleetThroughput24h(root.fleetData) : null
+                  throughputData: (root.fleetData && root.fleetData.sites) ? Model.getFleetThroughput24h(root.fleetData) : null
                   compact: false
                   interactive: true
-                  range: "24h"
+                  range: root.wanTimeRange
+                  onRangeSelected: function(r) { root.wanTimeRange = r }
                 }
               }
             }
@@ -369,12 +371,14 @@ Column {
                     }
                   }
 
-                  RowLayout {
+                  GridLayout {
                     width: parent.width
-                    spacing: Style.space(6)
+                    columns: width < Style.space(480) ? 1 : 2
+                    columnSpacing: Style.space(6)
+                    rowSpacing: Style.space(6)
 
                     Repeater {
-                      model: fleetGlobe.visibleSites || []
+                      model: (fleetGlobe.visibleSites || []).slice(0, 6)
                       delegate: Rectangle {
                         id: cardDelegate
                         required property var modelData
@@ -383,6 +387,7 @@ Column {
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
                         Layout.minimumWidth: 0
+                        Layout.preferredHeight: Style.space(34)
                         implicitHeight: Style.space(34)
                         radius: 4
                         clip: true
@@ -498,6 +503,32 @@ Column {
                       }
                     }
                   }
+
+                  Rectangle {
+                    visible: (fleetGlobe.visibleSites || []).length > 6
+                    width: parent.width
+                    height: Style.space(22)
+                    radius: 3
+                    color: viewMoreSitesMouse.containsMouse ? root.cardHover : root.track
+                    border.width: 1
+                    border.color: root.outline
+                    Text {
+                      textFormat: Text.PlainText
+                      anchors.centerIn: parent
+                      text: "View all " + (fleetGlobe.visibleSites ? fleetGlobe.visibleSites.length : 0) + " sites in view →"
+                      color: root.accent
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption - 2
+                      font.bold: true
+                    }
+                    MouseArea {
+                      id: viewMoreSitesMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: { root.activeTab = 1; root.sitesSubView = "sites" }
+                    }
+                  }
                 }
 
                 // Interactive Telemetry Strip
@@ -509,23 +540,30 @@ Column {
                   border.width: 1
                   border.color: root.outline
 
-                  Row {
-                    anchors.centerIn: parent
+                  RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: Style.space(8)
+                    anchors.rightMargin: Style.space(8)
                     spacing: Style.space(6)
+                    Item { Layout.fillWidth: true }
                     Rectangle {
                       width: Style.space(5)
                       height: width
                       radius: width / 2
                       color: root.healthy
-                      anchors.verticalCenter: parent.verticalCenter
+                      Layout.alignment: Qt.AlignVCenter
                     }
-                    Text { textFormat: Text.PlainText;
+                    Text {
+                      textFormat: Text.PlainText
                       text: (fleetGlobe.visibleSites ? fleetGlobe.visibleSites.length : 0) + " of " + (root.fleetData && root.fleetData.sites ? root.fleetData.sites.length : 0) + " sites in view" + (root.fleetData && root.fleetData.sdwan && root.fleetData.sdwan.available && fleetGlobe.preparedConnections && fleetGlobe.preparedConnections.length > 0 ? "  ·   " + fleetGlobe.preparedConnections.length + " SD-WAN link" + (fleetGlobe.preparedConnections.length > 1 ? "s" : "") : "") + "  ·  Drag to rotate  ·  Scroll to zoom"
                       color: root.dim
                       font.family: root.fontFamily
                       font.pixelSize: 8
-                      anchors.verticalCenter: parent.verticalCenter
+                      elide: Text.ElideRight
+                      Layout.maximumWidth: parent.width - Style.space(24)
+                      Layout.alignment: Qt.AlignVCenter
                     }
+                    Item { Layout.fillWidth: true }
                   }
                 }
               }
@@ -540,7 +578,7 @@ Column {
               PanelSectionHeader { width: root.width; text: "ATTENTION REQUIRED (" + root.activeIssuesCount + ")"; foreground: root.urgent; fontFamily: root.fontFamily }
 
               Repeater {
-                model: root.issuesList.filter(function(i) { return i.active === true })
+                model: root.issuesList.filter(function(i) { return i.active === true }).slice(0, 5)
                 BorderSurface {
                   required property var modelData
                   width: root.width
@@ -626,6 +664,32 @@ Column {
                     cursorShape: Qt.PointingHandCursor
                     onClicked: root.activeTab = 2
                   }
+                }
+              }
+
+              Rectangle {
+                visible: root.activeIssuesCount > 5
+                width: root.width
+                height: Style.space(24)
+                radius: 3
+                color: viewAllIssuesMouse.containsMouse ? root.cardHover : root.track
+                border.width: 1
+                border.color: root.outline
+                Text {
+                  textFormat: Text.PlainText
+                  anchors.centerIn: parent
+                  text: "View all " + root.activeIssuesCount + " active issues →"
+                  color: root.urgent
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption - 1
+                  font.bold: true
+                }
+                MouseArea {
+                  id: viewAllIssuesMouse
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.activeTab = 2
                 }
               }
             }
